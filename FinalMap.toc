@@ -12,7 +12,7 @@
 ## Notes-zhCN: 一张无缝世界地图：所有区域拼接在一起，从一个区域缩小，再放大到下一个区域。暴雪的地图、任务日志和Questie照常可用。/finalmap
 ## Notes-zhTW: 一張無縫的世界地圖：所有區域拼接成一體，從一個區域縮小就能看到下一個。Blizzard 的地圖、任務日誌與 Questie 照常運作。/finalmap
 ## Dependencies: QuestieDB
-## Author: you (based on OpenMap by the OpenMap contributors, MIT)
+## Author: mwbhtx (based on OpenMap by the OpenMap contributors, MIT)
 ## IconTexture: Interface\AddOns\FinalMap\Media\Textures\FinalMapIcon
 ## AddonCompartmentFunc: FinalMap_OnAddonCompartmentClick
 ## AddonCompartmentFuncOnEnter: FinalMap_OnAddonCompartmentEnter
