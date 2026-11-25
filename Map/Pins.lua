@@ -1,0 +1,847 @@
+--------------------------------------------------------------------------------
+-- Map pins: as many as you like, each with a note and a colour, kept for every character
+-- (FinalMapDB: worldmap -> pins). Ctrl-click the map, or the menu's Drop a pin, adds one (followed:
+-- Blizzard's waypoint and its arrow, and TomTom's; Nav.lua) and opens its note; click a pin to
+-- change its note or colour, follow it, share it or delete it. The menu's Pins (/finalmap pins)
+-- lists them all.
+-- Sharing: with your group or guild, or whispered to your target, as addon messages only FinalMap
+-- reads (whoever gets them is asked first; a note arrives as plain text, cut short); or as a code
+-- to copy and paste anywhere, which the list's Import adds.
+-- A pin: { id, map (uiMapID), x, y (on that map, 0..1), note, color (COLORS), from (who shared
+-- it), at (time()) }
+--------------------------------------------------------------------------------
+
+local _, ns = ...
+local S = ns.MapStitch
+local mod = ns:GetModule("worldmap")
+local Look, Safe, L = ns.Look, ns.Safe, ns.L
+
+mod.defaults.pins = { list = {}, nextId = 1 }
+mod.defaults.pinsShared = true  -- pins others share reach you (you're asked first)
+mod.defaults.pinsAt = false     -- the Pins list's place once dragged: { point, relPoint, x, y } (UIParent's)
+mod.defaults.rightClickOut = true -- right-click on the map zooms out (off: the map's and other addons', Questie's)
+mod.defaults.ctrlClickPin = true -- Ctrl-click on the map drops a pin (off: another addon's Ctrl-click, Map Pin Enhanced's)
+mod.defaults.pinsHidden = false -- your pins off the map (right-click Pins; the list still has them)
+mod.defaults.pinsFollowNew = true -- a pin you drop is followed (off: Blizzard's waypoint, and the routes other addons draw to
+                                --  it, Shortest Path Forever's, are left as they are)
+mod.defaults.pinsShareGroup = false -- a pin you drop goes to your party or raid once its card is closed
+mod.defaults.pinsGroupAdd = false -- pins your party or raid shares are added without asking
+
+local PREFIX = "FinalMap"        -- (its addon messages)
+local CODE = "OMPINS1:"         -- (a code of pins, to paste)
+local NOTE_MAX = 160            -- characters of a note
+local SHARE_MAX = 100           -- pins from one share, at most
+local SEND_GAP = 0.3            -- seconds between messages sent (the game holds back a burst)
+local ASK_AFTER = 1.5           -- seconds after someone's last pin before asking (a share of several)
+local NEAR = 5e-4               -- (two points this close on a map are one)
+local COLORS = {                -- { name, r, g, b }: the first leaves the pin as it is
+	{ L["Gold"] },
+	{ L["Red"], 1, 0.38, 0.32 },
+	{ L["Green"], 0.5, 0.95, 0.4 },
+	{ L["Blue"], 0.45, 0.72, 1 },
+	{ L["Purple"], 0.82, 0.55, 1 },
+}
+local MARK = { atlas = "Waypoint-MapPin-Untracked", texture = "Interface\\Minimap\\Ping\\ping5", size = 24 }
+local FOLLOWED = { atlas = "Waypoint-MapPin-Tracked", texture = "Interface\\Minimap\\Ping\\ping5", size = 30 }
+local ROWS = 12
+
+local map, sc, set, editor, list, codeFrame
+local looks = {}                -- (each colour's look, followed or not: made once)
+local RefreshList, Edit, ShowDrawing   -- (below)
+local fresh = {}                -- pins just dropped, shared with the group as their card closes (pinsShareGroup)
+
+local function DB() return mod.db.pins end
+
+local function ZoneName(id)
+	local info = id and C_Map.GetMapInfo(id)
+	return info and info.name or "?"
+end
+
+local function Round(v) return math.floor(v * 1e4 + 0.5) / 1e4 end
+
+-- a note as plain text: no control characters, no escape codes ("|": links, colours), cut short
+-- (not mid-character)
+local function Clean(text)
+	text = tostring(text or ""):gsub("%c", " "):gsub("|", "/")
+	text = strtrim(text)
+	if #text > NOTE_MAX then text = text:sub(1, NOTE_MAX):gsub("[\192-\255][\128-\191]*$", "") end
+	return text
+end
+
+local function Same(p, mapID, x, y)
+	return p.map == mapID and math.abs(p.x - x) < NEAR and math.abs(p.y - y) < NEAR
+end
+
+-- the pin at a point on a map (the waypoint's: Nav.lua shows that as this pin, followed)
+function mod.PinAt(mapID, x, y)
+	if not mapID or not x then return end
+	for _, p in ipairs(DB().list) do
+		if Same(p, mapID, x, y) then return p end
+	end
+end
+
+local function Followed(p)
+	if not mod.WaypointPoint then return false end
+	local mapID, x, y = mod.WaypointPoint()
+	return mapID and x and Same(p, mapID, x, y) or false
+end
+
+local function Add(mapID, x, y, note, color, from)
+	local db = DB()
+	local p = { id = db.nextId, map = mapID, x = Round(x), y = Round(y), note = Clean(note),
+		color = COLORS[color or 1] and color or 1, from = from, at = time() }
+	db.nextId = db.nextId + 1
+	tinsert(db.list, p)
+	return p
+end
+
+local function Remove(p)
+	for i, q in ipairs(DB().list) do
+		if q == p then tremove(DB().list, i) return end
+	end
+end
+
+local function Follow(p)
+	if mod.TrackPoint then mod.TrackPoint(p.map, p.x, p.y, p.note ~= "" and p.note or nil) end
+end
+
+-- a pin gone: no longer followed, its drawing with it (mod.RefreshPins after)
+local function Drop(p)
+	if Followed(p) then mod.ClearPin() end
+	fresh[p] = nil
+	Remove(p)
+	if mod.DropSketches then mod.DropSketches(p.id) end
+end
+
+--------------------------------------------------------------------------------
+-- On the map
+--------------------------------------------------------------------------------
+
+local function PinLook(p, followed)
+	local key = (p.color or 1) .. (followed and "f" or "")
+	if not looks[key] then
+		local base, c = followed and FOLLOWED or MARK, COLORS[p.color] or COLORS[1]
+		looks[key] = { atlas = base.atlas, texture = base.texture, size = base.size, color = c[2] and { c[2], c[3], c[4] } or nil }
+	end
+	return looks[key]
+end
+
+local function PinEnter(self)
+	local p = self.data
+	if not p then return end
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:AddLine(p.note ~= "" and p.note or L["Map pin"], 1, 0.82, 0, true)
+	GameTooltip:AddLine(("%s  %.1f, %.1f"):format(ZoneName(p.map), p.x * 100, p.y * 100), 1, 1, 1)
+	if p.from then GameTooltip:AddLine(L["Shared by %s"]:format(p.from), 0.6, 0.8, 1) end
+	if Followed(p) then GameTooltip:AddLine(L["Followed (the waypoint)"], 0.5, 0.95, 0.4) end
+	GameTooltip:AddLine(L["Click to edit its note, follow, share or delete it"], 0.6, 0.6, 0.6)
+	GameTooltip:AddLine(L["Shift-click: share in chat"], 0.6, 0.6, 0.6)
+	GameTooltip:AddLine(L["Alt-click: delete it"], 0.6, 0.6, 0.6)
+	GameTooltip:Show()
+end
+
+-- Shift-click (the game's chat-link click): the pin into chat. Blizzard's own map pin link where the
+-- game takes a waypoint on its map (whoever clicks it gets the waypoint: the waypoint is set to the
+-- pin for the link, then put back as it was), with its note; else its note and place, as text
+local function ChatLink(p)
+	local link
+	if C_Map.GetUserWaypointHyperlink and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates
+		and (not C_Map.CanSetUserWaypointOnMap or C_Map.CanSetUserWaypointOnMap(p.map)) then
+		local before = C_Map.GetUserWaypoint and C_Map.GetUserWaypoint()
+		if pcall(C_Map.SetUserWaypoint, UiMapPoint.CreateFromCoordinates(p.map, p.x, p.y)) then
+			local ok, l = pcall(C_Map.GetUserWaypointHyperlink)
+			if ok and type(l) == "string" and l ~= "" then link = l end
+		end
+		if before then pcall(C_Map.SetUserWaypoint, before) elseif C_Map.ClearUserWaypoint then pcall(C_Map.ClearUserWaypoint) end
+	end
+	local note = (p.note or ""):gsub("|", "||")
+	local place = ("%s %.1f, %.1f"):format(ZoneName(p.map), p.x * 100, p.y * 100)
+	local text = link and (note ~= "" and (link .. " " .. note) or link) or (note ~= "" and (note .. " (" .. place .. ")") or place)
+	local insert = (ChatFrameUtil and ChatFrameUtil.InsertLink) or ChatEdit_InsertLink
+	local open = _G.ChatFrame_OpenChat                 -- (no chat box open: one opened with it)
+	if not (insert and insert(text)) and open then open(text) end
+end
+-- PadView.lua's controller view on (Blizzard's map left as it is, FinalMap's drawn over it)
+local function PadView() return mod.PadViewOn and mod.PadViewOn() or false end
+
+local function Chatting() return IsModifiedClick and IsModifiedClick("CHATLINK") end
+
+local function PinClick(self)
+	if not self.data then return end
+	if IsAltKeyDown() then                          -- (gone at once: many pins cleared quickly)
+		GameTooltip_Hide()
+		Drop(self.data)
+		mod.RefreshPins()
+	elseif Chatting() then ChatLink(self.data) else Edit(self.data) end
+end
+
+function mod.RefreshPins()
+	if not set then return end
+	S.ClearPinSet(set)
+	for _, p in ipairs(DB().list) do
+		if S.Rect(p.map) then
+			local u, v = mod.ToWorld(p.map, p.x, p.y)
+			local pin = S.AddPin(set, u, v, PinLook(p, Followed(p)), p)
+			pin:SetScript("OnEnter", PinEnter)
+			pin:SetScript("OnLeave", GameTooltip_Hide)
+			pin.OnClick = PinClick
+		end
+	end
+	S.SetPinSetOn(set, not mod.db.pinsHidden)
+	if list and list:IsShown() then RefreshList() end
+	if editor and editor:IsShown() and editor.pin then
+		editor.follow:SetText(Followed(editor.pin) and L["Stop following"] or L["Follow"])
+		ShowDrawing()
+	end
+end
+
+--------------------------------------------------------------------------------
+-- Sharing: addon messages ("P1", map, x, y, colour, note: tab-separated, at most 255 bytes),
+-- sent a few a second; and a code of pins (CODE, then each pin's map,x,y,colour,note, the note's
+-- "%", "," and ";" written %XX, the pins joined by ";")
+--------------------------------------------------------------------------------
+
+local queue = {}                -- { message, channel, target }
+local sender = CreateFrame("Frame")
+sender:Hide()
+local wait = 0
+sender:SetScript("OnUpdate", function(self, elapsed)
+	wait = wait - elapsed
+	if wait > 0 then return end
+	local m = tremove(queue, 1)
+	if not m then self:Hide() return end
+	wait = SEND_GAP
+	pcall(C_ChatInfo.SendAddonMessage, PREFIX, m[1], m[2], m[3])
+end)
+
+local function Message(p)
+	local head = ("P1\t%d\t%.4f\t%.4f\t%d\t"):format(p.map, p.x, p.y, p.color or 1)
+	local note = p.note or ""
+	if #head + #note > 255 then note = note:sub(1, 255 - #head):gsub("[\192-\255][\128-\191]*$", "") end
+	return head .. note
+end
+
+-- where a share can go now: "group", "guild", "target"; channel and whisper target, or nil
+local function Channel(to)
+	if to == "group" then
+		if IsInRaid() then return "RAID" end
+		if IsInGroup() then return "PARTY" end
+	elseif to == "guild" then
+		if IsInGuild() then return "GUILD" end
+	elseif to == "target" then
+		if UnitIsPlayer("target") and not UnitIsUnit("target", "player") then
+			return "WHISPER", GetUnitName("target", true)
+		end
+	end
+end
+
+local SHARE_TO = { group = L["your group"], guild = L["your guild"] }
+
+local versionSent = {}          -- channel (and whisper target) -> true: this copy's version sent there this session
+
+local function Share(pins, to)
+	local channel, target = Channel(to)
+	if not channel or not (C_ChatInfo and C_ChatInfo.SendAddonMessage) or #pins == 0 then return end
+	-- ("V1 version client" first, once a session to your group or guild: News.lua; v0.8.10 and before pass over it)
+	local version, client
+	if mod.VersionFields then version, client = mod.VersionFields() end   -- (not `a and f()`: it keeps one)
+	local where = channel .. "\t" .. (target or "")
+	if version and channel ~= "WHISPER" and not versionSent[where] then
+		versionSent[where] = true
+		queue[#queue + 1] = { ("V1\t%s\t%s"):format(version, client), channel, target }
+	end
+	for _, p in ipairs(pins) do queue[#queue + 1] = { Message(p), channel, target } end
+	sender:Show()
+	ns:Print(L["Sharing %d map pin(s) with %s (players with FinalMap are asked whether to add them)."], #pins,
+		target or SHARE_TO[to] or "?")
+end
+
+local function Escape(note) return (note:gsub("[%%,;]", function(c) return ("%%%02X"):format(c:byte()) end)) end
+local function Unescape(note) return (note:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)) end
+
+local function CodeOf(pins)
+	local parts = {}
+	for _, p in ipairs(pins) do
+		parts[#parts + 1] = ("%d,%.4f,%.4f,%d,%s"):format(p.map, p.x, p.y, p.color or 1, Escape(p.note or ""))
+	end
+	return CODE .. table.concat(parts, ";")
+end
+
+-- a pin's fields from a message or a code, checked: a map on the stitched world, a point on it
+local function Valid(m, x, y, color, note)
+	m, x, y, color = tonumber(m), tonumber(x), tonumber(y), tonumber(color)
+	if not (m and x and y) or x < 0 or x > 1 or y < 0 or y > 1 or not S.Rect(m) then return end
+	return { map = m, x = Round(x), y = Round(y), color = COLORS[color or 1] and color or 1, note = Clean(note) }
+end
+
+-- pins not already here (the same place and note): added; how many
+local function AddAll(pins, from)
+	local n = 0
+	for _, q in ipairs(pins) do
+		local dup = false
+		for _, p in ipairs(DB().list) do
+			if Same(p, q.map, q.x, q.y) and p.note == q.note then dup = true break end
+		end
+		if not dup then Add(q.map, q.x, q.y, q.note, q.color, from) n = n + 1 end
+	end
+	mod.RefreshPins()
+	return n
+end
+
+local function FromCode(text)
+	local body = tostring(text or ""):match(CODE:gsub("%p", "%%%0") .. "(%S+)")
+	if not body then return end
+	local pins = {}
+	for part in body:gmatch("[^;]+") do
+		local m, x, y, color, note = strsplit(",", part, 5)
+		local q = Valid(m, x, y, color, Unescape(note or ""))
+		if q then pins[#pins + 1] = q end
+		if #pins >= SHARE_MAX * 5 then break end
+	end
+	return pins
+end
+
+-- pins someone shares: gathered for a moment after their last, then you're asked about them all
+local incoming = {}             -- sender -> { from, pins, at }
+local asking = false
+StaticPopupDialogs.FINALMAP_PINS_SHARED = {
+	text = "%s",
+	button1 = L["Add them"],
+	button2 = L["Ignore"],
+	OnAccept = function(_, batch)
+		local n = AddAll(batch.pins, batch.from)
+		ns:Print(L["Added %d map pin(s) from %s."], n, batch.from)
+	end,
+	OnHide = function() asking = false end,
+	timeout = 0, whileDead = true, hideOnEscape = true,
+}
+
+local function Ask(batch)
+	local lines = {}
+	for i = 1, math.min(3, #batch.pins) do
+		local q = batch.pins[i]
+		lines[i] = ("%s%s"):format(ZoneName(q.map), q.note ~= "" and (": " .. q.note) or "")
+	end
+	if #batch.pins > 3 then lines[#lines + 1] = L["... and %d more"]:format(#batch.pins - 3) end
+	asking = true
+	StaticPopup_Show("FINALMAP_PINS_SHARED", L["%s shared %d map pin(s) with you:"]:format(batch.from, #batch.pins)
+		.. "\n|cffffffff" .. table.concat(lines, "\n") .. "|r", nil, batch)
+end
+
+local waiter = CreateFrame("Frame")
+waiter:Hide()
+waiter:SetScript("OnUpdate", function(self)
+	if asking then return end
+	local now = GetTime()
+	for from, batch in pairs(incoming) do
+		if now - batch.at > ASK_AFTER then
+			incoming[from] = nil
+			if batch.group and mod.db.pinsGroupAdd then
+				local n = AddAll(batch.pins, batch.from)
+				if n > 0 then ns:Print(L["Added %d map pin(s) from %s."], n, batch.from) end
+			else
+				Ask(batch)
+				return
+			end
+		end
+	end
+	if not next(incoming) then self:Hide() end
+end)
+
+local function OnAddonMessage(_, _, prefix, text, channel, from)
+	if prefix ~= PREFIX then return end
+	if Safe.IsSecret(text) or Safe.IsSecret(from) or type(text) ~= "string" or type(from) ~= "string" then return end
+	local name = Ambiguate(from, "none")
+	if name == UnitName("player") then return end   -- (your own, sent to your group or guild)
+	local kind, m, x, y, color, note = strsplit("\t", text, 6)
+	if kind == "V1" then
+		if channel ~= "WHISPER" and mod.HeardVersion then mod.HeardVersion(m, x) end   -- (a group's or guild's only)
+		return
+	end
+	if kind ~= "P1" or not mod.db.pinsShared then return end
+	local q = Valid(m, x, y, color, note or "")
+	if not q then return end
+	-- (sent to your party or raid, so from someone in it: added without asking, with pinsGroupAdd)
+	local group = channel == "PARTY" or channel == "RAID"
+	local batch = incoming[name] or { from = name, pins = {}, group = group }
+	incoming[name] = batch
+	if #batch.pins >= SHARE_MAX then return end
+	batch.pins[#batch.pins + 1] = q
+	batch.at = GetTime()
+	waiter:Show()
+end
+
+-- a code to copy (Ctrl-C), or a box to paste one into (Import)
+local function CodeBox(text)
+	if not codeFrame then
+		codeFrame = CreateFrame("Frame", "FinalMapPinsCode", UIParent)
+		if mod.padRoots then mod.padRoots[#mod.padRoots + 1] = codeFrame end   -- (the gamepad's cursor presses its buttons: Gamepad.lua)
+		codeFrame:SetPoint("CENTER")
+		codeFrame:SetFrameStrata("DIALOG")
+		codeFrame:EnableMouse(true)
+		local top, title = Look:Window(codeFrame, "")   -- (the map window's own frame, its title bar and X)
+		codeFrame:SetSize(560, 150 + top)
+		if not PadView() then tinsert(UISpecialFrames, "FinalMapPinsCode") end   -- (the Gamepad UI reads that list)
+		codeFrame.title = title
+		local scroll = CreateFrame("ScrollFrame", nil, codeFrame, "UIPanelScrollFrameTemplate")
+		scroll:SetPoint("TOPLEFT", 16, -10 - top)
+		scroll:SetPoint("BOTTOMRIGHT", -32, 40)
+		local box = CreateFrame("EditBox", nil, scroll)
+		box:SetMultiLine(true)
+		box:SetMaxLetters(0)
+		box:SetAutoFocus(false)
+		box:SetFontObject(ChatFontNormal)
+		box:SetWidth(510)
+		box:SetScript("OnEscapePressed", function() codeFrame:Hide() end)
+		box:SetScript("OnTextChanged", function(self, user)
+			if user and codeFrame.text then self:SetText(codeFrame.text) self:HighlightText() end   -- (a code to copy: as it is)
+		end)
+		scroll:SetScrollChild(box)
+		codeFrame.box = box
+		codeFrame.import = CreateFrame("Button", nil, codeFrame, "UIPanelButtonTemplate")
+		codeFrame.import:SetSize(110, 22)
+		codeFrame.import:SetPoint("BOTTOMRIGHT", -12, 10)
+		codeFrame.import:SetText(L["Add the pins"])
+		codeFrame.import:SetScript("OnClick", function()
+			local pins = FromCode(codeFrame.box:GetText())
+			if not pins or #pins == 0 then ns:Print(L["That isn't a code of map pins (it starts %s)."], CODE) return end
+			ns:Print(L["Added %d map pin(s) from the code."], AddAll(pins))
+			codeFrame:Hide()
+		end)
+	end
+	codeFrame.text = text
+	if text then
+		codeFrame.title:SetText(L["Map pins: Ctrl-C to copy, then paste them anywhere (another player's FinalMap: Pins, Import)."])
+		codeFrame.box:SetText(text)
+	else
+		codeFrame.title:SetText(L["Paste a code of map pins here (Ctrl-V), then Add the pins."])
+		codeFrame.box:SetText("")
+	end
+	codeFrame.import:SetShown(not text)
+	codeFrame:Show()
+	codeFrame.box:SetFocus()
+	if text then codeFrame.box:HighlightText() end
+end
+
+--------------------------------------------------------------------------------
+-- A pin's card: its note, colour, follow, share, delete
+--------------------------------------------------------------------------------
+
+local function Button(parent, width, text, fn, tip)
+	local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+	b:SetSize(width, 22)
+	b:SetText(text)
+	b:SetScript("OnClick", fn)
+	if tip then
+		b:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+			GameTooltip:AddLine(tip, 1, 1, 1, true)
+			GameTooltip:Show()
+		end)
+		b:SetScript("OnLeave", GameTooltip_Hide)
+	end
+	return b
+end
+
+local function Close(save)
+	local p = editor.pin
+	editor.pin = nil
+	-- (its drawing is done with it)
+	if p and mod.SketchPin and mod.SketchPin() == p then mod:ToggleSketch(false) end
+	editor:Hide()
+	if p and save then
+		p.note = Clean(editor.box:GetText())
+		p.color = editor.color
+		if Followed(p) then Follow(p) end          -- (TomTom's title follows the note)
+	end
+	-- (a pin just dropped goes with its note: shared as it's dropped, it would go without one)
+	if p and fresh[p] then
+		fresh[p] = nil
+		if save and mod.db.pinsShareGroup and Channel("group") then Share({ p }, "group") end
+	end
+	mod.RefreshPins()
+end
+-- the drawing tray's Done, drawing on a pin: the pin's done too (Sketch.lua)
+function mod.FinishPin() if editor and editor.pin then Close(true) else mod:ToggleSketch(false) end end
+
+local function ShowColors()
+	for i, b in ipairs(editor.colors) do
+		local on = i == editor.color
+		b.ring:SetShown(on)
+		b.icon:SetAlpha(on and 1 or 0.75)
+	end
+end
+
+-- the card's drawing line: drawing now or not, and how much is drawn on it
+ShowDrawing = function()
+	if not editor or not editor.pin then return end
+	local now = mod.SketchPin and mod.SketchPin() == editor.pin
+	local n = mod.SketchCount and mod.SketchCount(editor.pin.id) or 0
+	editor.draw:SetText(now and L["Stop drawing"] or (n > 0 and L["Draw more"] or L["Draw on the map"]))
+	editor.drawn:SetText(now and L["Drawing: the tray is below"] or (n > 0 and L["%d drawn"]:format(n) or L["Nothing drawn on it yet"]))
+end
+mod.OnSketchChanged = function() ShowDrawing() end
+
+local function Editor()
+	if editor then return editor end
+	editor = CreateFrame("Frame", "FinalMapPinEditor", UIParent)
+	editor:SetFrameStrata("DIALOG")
+	editor:EnableMouse(true)
+	-- the map window's own frame, its title bar and X (closing keeps the note, as Enter does)
+	local top, title = Look:Window(editor, L["Map pin"], function() Close(true) end)
+	editor:SetSize(480, 150 + top)
+	editor.title = title
+	editor.box = CreateFrame("EditBox", nil, editor, "InputBoxTemplate")
+	editor.box:SetSize(436, 22)
+	editor.box:SetPoint("TOPLEFT", 22, -12 - top)
+	editor.box:SetAutoFocus(false)
+	editor.box:SetMaxLetters(NOTE_MAX)
+	editor.box:SetScript("OnEnterPressed", function() Close(true) end)
+	editor.box:SetScript("OnEscapePressed", function() Close(false) end)
+	-- the colours: the pin itself in each
+	local colour = editor:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	colour:SetPoint("TOPLEFT", 18, -52 - top)
+	colour:SetText(L["Colour"])
+	editor.colors = {}
+	for i, c in ipairs(COLORS) do
+		local b = CreateFrame("Button", nil, editor)
+		b:SetSize(28, 28)
+		b:SetPoint("TOPLEFT", 70 + (i - 1) * 32, -44 - top)
+		b.icon = b:CreateTexture(nil, "ARTWORK")
+		b.icon:SetAllPoints()
+		S.Look(b.icon, { atlas = MARK.atlas, texture = MARK.texture, color = c[2] and { c[2], c[3], c[4] } or nil })
+		local hl = b:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints()
+		S.Look(hl, { atlas = MARK.atlas, texture = MARK.texture })
+		hl:SetBlendMode("ADD")
+		hl:SetAlpha(0.35)
+		b.ring = b:CreateTexture(nil, "BACKGROUND")
+		b.ring:SetPoint("TOPLEFT", -4, 4)
+		b.ring:SetPoint("BOTTOMRIGHT", 4, -4)
+		b.ring:SetTexture("Interface\\Buttons\\CheckButtonHilight")
+		b.ring:SetBlendMode("ADD")
+		b:SetScript("OnClick", function()
+			editor.color = i
+			ShowColors()
+			if editor.pin then editor.pin.color = i mod.RefreshPins() end   -- (seen on the map at once)
+		end)
+		b:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+			GameTooltip:AddLine(c[1], 1, 1, 1)
+			GameTooltip:Show()
+		end)
+		b:SetScript("OnLeave", GameTooltip_Hide)
+		editor.colors[i] = b
+	end
+	editor.follow = Button(editor, 120, L["Follow"], function()
+		local p = editor.pin
+		if not p then return end
+		if Followed(p) then mod.ClearPin() else
+			p.note = Clean(editor.box:GetText())
+			Follow(p)
+		end
+		mod.RefreshPins()
+	end, L["Blizzard's waypoint and its arrow on it (and TomTom's, if you use it)."])
+	editor.follow:SetPoint("TOPRIGHT", -16, -46 - top)
+	-- drawing on this pin (Sketch.lua): the tray opens under this card, and what's drawn goes with it
+	local drawLabel = editor:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	drawLabel:SetPoint("TOPLEFT", 18, -92 - top)
+	drawLabel:SetText(L["Drawing"])
+	editor.draw = Button(editor, 130, L["Draw on the map"], function()
+		local p = editor.pin
+		if not p or not mod.ToggleSketch then return end
+		if mod.SketchPin and mod.SketchPin() == p then mod:ToggleSketch(false)
+		else
+			p.note = Clean(editor.box:GetText())
+			p.color = editor.color
+			editor.box:ClearFocus()
+			mod:ToggleSketch(true, p, editor)
+		end
+		ShowDrawing()
+	end, L["Draw on the map with the pen, attached to this pin: deleting the pin takes its drawing too."])
+	editor.draw:SetPoint("TOPLEFT", 70, -86 - top)
+	editor.drawn = editor:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	editor.drawn:SetPoint("LEFT", editor.draw, "RIGHT", 10, 0)
+	-- share: your group, your guild, your target, a code
+	local share = editor:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	share:SetPoint("BOTTOMLEFT", 18, 18)
+	share:SetText(L["Share:"])
+	local x = 60
+	for _, s in ipairs({
+		{ "group", L["Group"], L["Your party or raid (those with FinalMap are asked whether to add it)."] },
+		{ "guild", L["Guild"], L["Your guild (those with FinalMap are asked whether to add it)."] },
+		{ "target", L["Target"], L["Whispered to your target (if they have FinalMap, they're asked whether to add it)."] },
+	}) do
+		local b = Button(editor, 62, s[2], function()
+			local p = editor.pin
+			if not p then return end
+			p.note = Clean(editor.box:GetText())
+			Share({ p }, s[1])
+		end, s[3])
+		b:SetPoint("BOTTOMLEFT", x, 12)
+		b.to = s[1]
+		editor["share_" .. s[1]] = b
+		x = x + 64
+	end
+	local code = Button(editor, 62, L["Code"], function()
+		local p = editor.pin
+		if not p then return end
+		p.note = Clean(editor.box:GetText())
+		CodeBox(CodeOf({ p }))
+	end, L["A code to copy and paste anywhere: another player adds it with their FinalMap (Pins, Import)."])
+	code:SetPoint("BOTTOMLEFT", x, 12)
+	-- done: the note and colour kept, the drawing finished
+	local done = Button(editor, 80, L["Done"], function() Close(true) end, L["Keep the pin as it is (Enter, or the X, too)"])
+	done:SetPoint("BOTTOMRIGHT", -16, 12)
+	Button(editor, 70, L["Delete"], function()
+		local p = editor.pin
+		editor.pin = nil
+		editor:Hide()
+		if p then Drop(p) end
+		mod.RefreshPins()
+	end):SetPoint("TOPRIGHT", -16, -86 - top)
+	editor:SetScript("OnHide", function() if editor.pin then Close(true) end end)
+	editor:Hide()
+	mod.padRoots[#mod.padRoots + 1] = editor     -- (the gamepad's cursor presses its buttons: Gamepad.lua)
+	return editor
+end
+
+Edit = function(p)
+	Editor()
+	if editor.pin and editor.pin ~= p then Close(true) end   -- (one at a time: the open one is kept)
+	editor.pin = p
+	editor.color = p.color or 1
+	editor.title:SetText(("%s · %s  %.1f, %.1f%s"):format(L["Map pin"], ZoneName(p.map), p.x * 100, p.y * 100,
+		p.from and ("  |cff99ccff" .. L["Shared by %s"]:format(p.from) .. "|r") or ""))
+	editor.box:SetText(p.note or "")
+	editor.follow:SetText(Followed(p) and L["Stop following"] or L["Follow"])
+	for _, to in ipairs({ "group", "guild", "target" }) do editor["share_" .. to]:SetEnabled(Channel(to) ~= nil) end
+	ShowColors()
+	ShowDrawing()
+	editor:ClearAllPoints()
+	editor:SetPoint("TOP", sc, "TOP", 0, -40)
+	editor:Show()
+	editor.box:SetFocus()
+	editor.box:HighlightText()
+end
+
+-- your pins on the map or not (the menu's Pins, right-clicked: it greys while they're hidden)
+function mod.PinsHidden() return mod.db.pinsHidden == true end
+function mod.SetPinsHidden(hidden)
+	mod.db.pinsHidden = hidden and true or false
+	mod.RefreshPins()
+	if mod.RefreshSketch then mod.RefreshSketch() end   -- (the pins' drawings go and come with them)
+	if mod.RefreshPanel then mod:RefreshPanel() end
+end
+
+-- a new pin where the map was clicked: followed, and its card open for a note (your pins shown
+-- again if they were hidden: else it would be dropped out of sight)
+function mod.AddPin(mapID, x, y)
+	if mod.db.pinsHidden then mod.SetPinsHidden(false) end
+	local p = Add(mapID, x, y, "")
+	if mod.db.pinsFollowNew ~= false then Follow(p) end
+	fresh[p] = true
+	mod.RefreshPins()
+	Edit(p)
+end
+
+--------------------------------------------------------------------------------
+-- The list
+--------------------------------------------------------------------------------
+
+RefreshList = function()
+	local pins = DB().list
+	list.head:SetFormattedText(L["Map pins (%d)"], #pins)
+	list.empty:SetShown(#pins == 0)
+	list.offset = math.max(0, math.min(list.offset or 0, #pins - ROWS))
+	for i, row in ipairs(list.rows) do
+		local p = pins[(list.offset or 0) + i]
+		row.pin = p
+		if p then
+			local c = COLORS[p.color] or COLORS[1]
+			row.dot:SetColorTexture(c[2] or 1, c[3] or 0.82, c[4] or 0.25)
+			local drawn = mod.SketchCount and mod.SketchCount(p.id) > 0
+			row.text:SetText(("%s%s%s%s"):format(ZoneName(p.map), p.note ~= "" and (" · |cffffffff" .. p.note .. "|r") or "",
+				drawn and (" |cffe6c27a(" .. L["drawing"] .. ")|r") or "", Followed(p) and (" |cff80f070(" .. L["followed"] .. ")|r") or ""))
+		end
+		row:SetShown(p ~= nil)
+	end
+end
+
+local function BuildList()
+	list = CreateFrame("Frame", "FinalMapPins", map)
+	mod.padRoots[#mod.padRoots + 1] = list
+	list:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -8, -66)
+	list:SetFrameStrata("DIALOG")
+	list:EnableMouse(true)
+	list:EnableMouseWheel(true)
+	local top, head = Look:Window(list, L["Map pins"])    -- (the map window's own frame, its title bar and X)
+	list:SetSize(352, ROWS * 18 + 62 + top)
+	list.head = head
+	-- dragged by its title bar (or any of its own empty space), and kept where it's put
+	list:SetMovable(true)
+	list:SetClampedToScreen(true)
+	list:RegisterForDrag("LeftButton")
+	list:SetScript("OnDragStart", function(self) self:StartMoving() end)
+	list:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		local point, _, relPoint, x, y = self:GetPoint(1)
+		if point then mod.db.pinsAt = { point, relPoint, x, y } end
+	end)
+	list.empty = list:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	list.empty:SetPoint("TOPLEFT", 16, -12 - top)
+	list.empty:SetWidth(320)
+	list.empty:SetJustifyH("LEFT")
+	list.empty:SetText(L["No pins yet: Ctrl-click the map, or the menu's Drop a pin."])
+	list.rows = {}
+	for i = 1, ROWS do
+		local row = CreateFrame("Button", nil, list)
+		row:SetSize(320, 18)
+		row:SetPoint("TOPLEFT", 16, -10 - top - (i - 1) * 18)
+		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+		row.dot = row:CreateTexture(nil, "ARTWORK")
+		row.dot:SetSize(8, 8)
+		row.dot:SetPoint("LEFT", 2, 0)
+		row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		row.text:SetPoint("LEFT", 14, 0)
+		row.text:SetPoint("RIGHT")
+		row.text:SetJustifyH("LEFT")
+		row.text:SetWordWrap(false)
+		row:SetScript("OnClick", function(self, button)
+			local p = self.pin
+			if not p then return end
+			if IsAltKeyDown() then Drop(p) mod.RefreshPins() return end
+			if button == "RightButton" then Edit(p) return end
+			if Chatting() then ChatLink(p) return end
+			if S.Rect(p.map) then
+				local u, v = mod.ToWorld(p.map, p.x, p.y)
+				mod.Glide(u, v, math.max(select(3, mod.ViewNow()) or 1, mod.FitZoom(p.map) * 1.5))
+			end
+		end)
+		row:SetScript("OnEnter", function(self)
+			local p = self.pin
+			if not p then return end
+			GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+			GameTooltip:AddLine(p.note ~= "" and p.note or L["Map pin"], 1, 0.82, 0, true)
+			GameTooltip:AddLine(("%s  %.1f, %.1f"):format(ZoneName(p.map), p.x * 100, p.y * 100), 1, 1, 1)
+			if p.from then GameTooltip:AddLine(L["Shared by %s"]:format(p.from), 0.6, 0.8, 1) end
+			GameTooltip:AddLine(L["Click to go there, right-click to open its card"], 0.6, 0.6, 0.6)
+			GameTooltip:AddLine(L["Shift-click: share in chat"], 0.6, 0.6, 0.6)
+			GameTooltip:AddLine(L["Alt-click: delete it"], 0.6, 0.6, 0.6)
+			GameTooltip:Show()
+		end)
+		row:SetScript("OnLeave", GameTooltip_Hide)
+		list.rows[i] = row
+	end
+	list:SetScript("OnMouseWheel", function(self, delta)
+		self.offset = (self.offset or 0) - delta * 3
+		RefreshList()
+	end)
+	-- a code to add; every pin shared (a code, your group, your guild), from a menu, so sending all of them
+	-- to a guild is never one stray click
+	Button(list, 64, L["Import"], function() CodeBox(nil) end, L["Paste a code of map pins someone gave you."]):SetPoint("BOTTOMLEFT", 16, 12)
+	local menu = CreateFrame("Frame", nil, list)
+	menu:SetFrameStrata("FULLSCREEN_DIALOG")
+	menu:EnableMouse(true)
+	local l, t, r, b = Look:Dropdown(menu)
+	local shareAll = Button(list, 96, L["Share all"], function() menu:SetShown(not menu:IsShown()) end,
+		L["Every pin at once: as a code to copy, to your party or raid, or to your guild."])
+	shareAll:SetPoint("BOTTOMLEFT", 84, 12)
+	menu:SetPoint("BOTTOMLEFT", shareAll, "TOPLEFT", -4, 2)
+	local items = {
+		{ L["As a code"], function() CodeBox(CodeOf(DB().list)) end, L["Every pin as a code to copy and paste anywhere."] },
+		{ L["To your group"], function() Share(DB().list, "group") end, L["Every pin to your party or raid (those with FinalMap are asked whether to add them)."] },
+		{ L["To your guild"], function() Share(DB().list, "guild") end, L["Every pin to your guild (those with FinalMap are asked whether to add them)."] },
+	}
+	for i, it in ipairs(items) do
+		local row = CreateFrame("Button", nil, menu)
+		row:SetSize(150, 20)
+		row:SetPoint("TOPLEFT", l, -t - (i - 1) * 20)
+		row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+		local text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		text:SetPoint("LEFT", 6, 0)
+		text:SetText(it[1])
+		row:SetScript("OnClick", function() menu:Hide() it[2]() end)
+		row:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:AddLine(it[3], 1, 1, 1, true)
+			GameTooltip:Show()
+		end)
+		row:SetScript("OnLeave", GameTooltip_Hide)
+	end
+	menu:SetSize(150 + l + r, #items * 20 + t + b)
+	menu:Hide()
+	list:HookScript("OnHide", function() menu:Hide() end)
+	-- every pin off the map at once (asked first)
+	Button(list, 60, L["Clear"], function()
+		local n = #DB().list
+		if n > 0 then StaticPopup_Show("FINALMAP_PINS_CLEAR", L["Delete all %d map pins?"]:format(n)) end
+	end, L["Delete every map pin (you're asked first). One at a time: Alt-click it."]):SetPoint("BOTTOMRIGHT", -16, 12)
+	list:Hide()
+end
+
+StaticPopupDialogs.FINALMAP_PINS_CLEAR = {
+	text = "%s",
+	button1 = L["Delete"],
+	button2 = CANCEL,
+	OnAccept = function()
+		for i = #DB().list, 1, -1 do Drop(DB().list[i]) end
+		mod.RefreshPins()
+	end,
+	timeout = 0, whileDead = true, hideOnEscape = true,
+}
+
+function mod:TogglePins(on)
+	if not list then return end
+	if on == nil then on = not list:IsShown() end
+	if on then
+		if not map:IsShown() then ToggleWorldMap() end
+		RefreshList()
+		local at = mod.db.pinsAt                   -- (where it was dragged to; with the controller view, in the map's view)
+		if at and not PadView() then
+			list:ClearAllPoints()
+			list:SetPoint(at[1], UIParent, at[2], at[3], at[4])
+		end
+	end
+	list:SetShown(on)
+end
+function mod.PinsShown() return list and list:IsShown() or false end
+
+--------------------------------------------------------------------------------
+
+function mod:BuildMapPins()
+	set = S.PinSet("userpins", 0, 5)
+	-- (the single pin of before: the waypoint, if one's set, becomes the first map pin)
+	local db = DB()
+	if not db.migrated then
+		db.migrated = true
+		local mapID, x, y
+		if mod.WaypointPoint then mapID, x, y = mod.WaypointPoint() end
+		if mapID and x and S.Rect(mapID) and not mod.PinAt(mapID, x, y) then Add(mapID, x, y, "") end
+	end
+	mod.RefreshPins()
+end
+
+function mod:SetupPins(worldMap)
+	map, sc = worldMap, worldMap.ScrollContainer
+	BuildList()
+	if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
+	ns.RegisterEvent(mod, "CHAT_MSG_ADDON", OnAddonMessage)
+	map:HookScript("OnHide", function() if editor and editor:IsShown() then Close(true) end end)
+end
+
+function mod:PinOptions(opts, get, set_, off)
+	opts.pinsShared = { type = "toggle", name = L["Pins others share with you"], order = 36, width = "full", get = get, set = set_, disabled = off,
+		desc = L["Map pins your group, guild or a player shares with you: you're asked whether to add them. Off, they're ignored."] }
+	opts.pinsFollowNew = { type = "toggle", name = L["Follow new pins"], order = 35.91, width = "full", get = get, set = set_, disabled = off,
+		desc = L["A pin you drop becomes the waypoint, which other addons route to (Shortest Path Forever). Off, the waypoint is left as it is: the pin's Follow sets it."] }
+	opts.pinsShareGroup = { type = "toggle", name = L["Send new pins to group"], order = 36.1, width = "full", get = get, set = set_, disabled = off,
+		desc = L["A pin you drop goes to your party or raid once its card is closed (those with FinalMap are asked whether to add it)."] }
+	opts.pinsGroupAdd = { type = "toggle", name = L["Auto-add group's pins"], order = 36.2, width = "full", get = get, set = set_, disabled = off,
+		desc = L["Map pins your party or raid shares with you are added at once, without asking."] }
+	opts.rightClickOut = { type = "toggle", name = L["Right-click zooms out"], order = 35.95, width = "full", get = get, set = set_, disabled = off,
+		desc = L["Right-click on the map steps out to the zone or continent around it. Off, right-click is left to the map and other addons (Questie's objectives); the menu's way out still works."] }
+	opts.ctrlClickPin = { type = "toggle", name = L["Ctrl-click drops a pin"], order = 35.9, width = "full", get = get, set = set_, disabled = off,
+		desc = L["Ctrl-click on the map drops a pin. Turn it off if another addon drops its own pin on Ctrl-click (Map Pin Enhanced): the menu's Drop a pin still works."] }
+end

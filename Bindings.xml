@@ -1,0 +1,11 @@
+<!-- Key bindings: the game's Keybindings > FinalMap. Each runs an action of the map's menu
+     (Panel.lua's FinalMap_Binding), opening the map first if it's closed; their names are set there.
+     A section of its own (as Leatrix Plus has), each name starting FinalMap: so a search finds them -->
+<Bindings>
+	<Binding name="FINALMAP_FIND" category="FinalMap">FinalMap_Binding("find")</Binding>
+	<Binding name="FINALMAP_PIN" category="FinalMap">FinalMap_Binding("pin")</Binding>
+	<Binding name="FINALMAP_PINS" category="FinalMap">FinalMap_Binding("pins")</Binding>
+	<Binding name="FINALMAP_QUILL" category="FinalMap">FinalMap_Binding("quill")</Binding>
+	<Binding name="FINALMAP_QUESTLOG" category="FinalMap">FinalMap_Binding("questlog")</Binding>
+	<Binding name="FINALMAP_MENU" category="FinalMap">FinalMap_Binding("menu")</Binding>
+</Bindings>
