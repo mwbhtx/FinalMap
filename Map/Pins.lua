@@ -671,7 +671,7 @@ end
 local function BuildList()
 	list = CreateFrame("Frame", "FinalMapPins", map)
 	mod.padRoots[#mod.padRoots + 1] = list
-	list:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -8, -66)
+	list:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -52, -66)
 	list:SetFrameStrata("DIALOG")
 	list:EnableMouse(true)
 	list:EnableMouseWheel(true)

@@ -64,22 +64,52 @@ local function Own() return mod.db.ownQuestIcons ~= false and not areaFailed end
 --------------------------------------------------------------------------------
 -- FinalMap's icons for every zone, so Blizzard's own pins for the map's zone are made see-through (and unclickable)
 --------------------------------------------------------------------------------
+-- a pin kept see-through while it's one of those hidden: the game sets its alpha again as the map zooms and pans
+local held = setmetatable({}, { __mode = "k" })      -- pins whose SetAlpha is watched
+local hidden = setmetatable({}, { __mode = "k" })    -- pins to keep see-through now
+
+local function HidePin(pin, hide)
+	if not ((pin.questID ~= nil or (pin.GetQuestID and pin:GetQuestID())) and pin.SetAlpha) then return end
+	if hide then
+		hidden[pin] = true
+		if not held[pin] then
+			held[pin] = true
+			hooksecurefunc(pin, "SetAlpha", function(self, a)
+				if hidden[self] and a ~= 0 then self:SetAlpha(0) end
+			end)
+		end
+		pin:SetAlpha(0)
+		if pin.EnableMouse then pin:EnableMouse(false) end
+	elseif hidden[pin] then
+		hidden[pin] = nil
+		pin:SetAlpha(1)
+		if pin.EnableMouse then pin:EnableMouse(true) end
+	end
+end
+
+-- every pin of the game's on the map: those its list gives, and those on its canvas. The list leaves some out on this
+-- client (a quest's QuestPinTemplate, seen on screen and not in it)
+local function StockPins()
+	local pins = {}
+	if map.EnumerateAllPins then
+		for pin in map:EnumerateAllPins() do pins[pin] = true end
+	end
+	local canvas = map.GetCanvas and map:GetCanvas()
+	if canvas then
+		for _, child in ipairs({ canvas:GetChildren() }) do
+			if child.pinTemplate then pins[child] = true end       -- (FinalMap's own frames there have none)
+		end
+	end
+	return pins
+end
+
 local function HideStockPins()
-	if not (map and map.EnumerateAllPins) then return end
+	if not map then return end
 	local hide = Own() and mod.IsStitched() and not PadView()
 	pcall(function()
-		for pin in map:EnumerateAllPins() do
-			if pin.questID ~= nil and pin.SetAlpha then
-				if hide then
-					pin:SetAlpha(0)
-					if pin.EnableMouse then pin:EnableMouse(false) end
-					pin.fmHidden = true
-				elseif pin.fmHidden then
-					pin:SetAlpha(1)
-					if pin.EnableMouse then pin:EnableMouse(true) end
-					pin.fmHidden = nil
-				end
-			end
+		for pin in pairs(StockPins()) do
+			-- (each on its own: one that fails doesn't leave the rest showing)
+			pcall(HidePin, pin, hide)
 		end
 	end)
 end
@@ -599,6 +629,15 @@ function mod:SetupQuests(worldMap)
 		hooksecurefunc(map, "RefreshAllDataProviders", function() C_Timer.After(0, HideStockPins) end)
 	end
 	map:HookScript("OnShow", Soon)
+	-- (the game puts its pins up, or back, at times none of the above says: looked at a few times a second while the
+	-- map's open. Not in combat, where touching some of them is refused)
+	local watch, since = CreateFrame("Frame", nil, map), 0
+	watch:SetScript("OnUpdate", function(_, elapsed)
+		since = since + elapsed
+		if since < 0.2 then return end
+		since = 0
+		if not InCombatLockdown() then HideStockPins() end
+	end)
 	-- (closed while its zones were being read: left there, and read as the map next opens)
 	map:HookScript("OnHide", function()
 		if reading then

@@ -1,6 +1,6 @@
 --------------------------------------------------------------------------------
--- UI: a slim bar of icon buttons floating at the top of the world map (no frame, no
--- title), and a menu that drops from it:
+-- UI: a vertical toolbar of icon buttons over the map's right edge (beside the sidebar
+-- when that's open), and the sidebar's menu:
 --   Find me / Search, then your shortcuts (a saved search each).
 --   Search menu: categories (Innkeeper, Bank, ... Class trainer -> Warrior) or type to
 --   filter. A category lists its matches nearest first; hovering a row flies the map
@@ -20,13 +20,13 @@ Deck.UI = UI
 
 local BTN = 28              -- bar button size
 local GAP = 4
+local BAR_INSET = 8          -- the toolbar's distance from the map's top and right edges
+local DUNGEON_HEAD = 40      -- (a dungeon view's own bar across its top, with its close button: the toolbar starts under it)
 local ROW_H = 30            -- a row and the 2px between rows (its bar is 28 high)
 local VISIBLE = 12          -- rows the menu shows at once (the wheel scrolls the rest)
 local MAXROWS = 60          -- rows made (the quest panel's height decides how many show)
 local PANEL_BOTTOM = 0.8      -- ... and its bottom edge this much higher still (about a pixel)
 local PANEL_UP = 1.6          -- the docked list sits this far above the quest panel (about 2 pixels at the usual scale)
-local TABS_H = 40           -- the title strip's height over the quest panel: the panel is pushed down by it, so it starts under the
-                            -- strip (which runs over the panel's width, dark, as the toolbar's strip does), the toolbar staying in its place
 local MENU_W = 380
 local HEAD_H = 36           -- the list's title row
 local SEARCH_H = 46           -- the search box and the room around it (4 above, 10 below)
@@ -40,6 +40,7 @@ local hoverGroup                    -- the quest whose rows (title and objective
 local pageReturnView                -- the map's view before a quest's page opened: { u, v, zoom }, put back by the page's Back button
 local MapFocusQuest                 -- (marks a quest as the map's focused one; defined further down)
 local FindFilter, FindByPlace, CandidatesByPlace   -- (the map's filter button; defined further down)
+local filterButton           -- Blizzard's map filter button, once found: kept unseen, its menu opened from the toolbar
 local buttons, rows = {}, {}
 local state = { kind = "root" }     -- root | class (cat) | results (cat, sub, label, results)
 local offset = 0
@@ -53,7 +54,7 @@ local CLASS_TEX = "Interface\\TargetingFrame\\UI-Classes-Circles"      -- (the c
 local ART = "Interface\\AddOns\\FinalMap\\Media\\Toolbar\\"
 -- (the set made for the toolbar: one style, drawn at 128 px. Take a name out of this list to use the game's icon there)
 local CUSTOM = {
-	search = true, quests = true, group = true, me = true, settings = true,
+	search = true, quests = true, group = true, me = true, filter = true, settings = true,
 	cat_innkeeper = true, cat_banker = true, cat_auctioneer = true, cat_stable = true, cat_repair = true,
 	cat_vendor = true, cat_classTrainer = true, cat_profTrainer = true,
 }
@@ -1420,7 +1421,7 @@ local function BuildMenu()
 	menu:SetFrameStrata("DIALOG")      -- (over the quest log, which is HIGH)
 	menu:SetFrameLevel(1)              -- (low in DIALOG: the settings window stays over it)
 	menu:SetWidth(MENU_W)
-	menu:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -4)
+	menu:SetPoint("TOPRIGHT", bar, "TOPLEFT", -4, 0)
 	menu:EnableMouse(true)
 	menu:EnableMouseWheel(true)
 	menu:Hide()
@@ -1921,6 +1922,24 @@ local function ToggleRoute(s, cat)
 	end)
 end
 
+-- Blizzard's map filter menu, from the toolbar's button: the game's own button does the work, unseen, moved beside
+-- ours so its menu opens there
+function UI.OpenFilter(anchor)
+	local f = filterButton
+	if not f then
+		Deck.Print("the map's filter button wasn't found.")
+		return
+	end
+	if not (InCombatLockdown() and f:IsProtected()) then
+		f:ClearAllPoints()
+		f:SetPoint("TOPRIGHT", anchor, "TOPLEFT", -4, 0)
+	end
+	local ok, err = pcall(function()
+		if f.SetMenuOpen and f.IsMenuOpen then f:SetMenuOpen(not f:IsMenuOpen()) else f:Click() end
+	end)
+	if not ok then Deck.Print("the map's filter menu wouldn't open: " .. tostring(err)) end
+end
+
 -- a shortcut run from elsewhere (the settings panel)
 function UI.RunShortcut(s)
 	local cat = Data.Category(s.cat)
@@ -1931,10 +1950,28 @@ function UI.RunShortcut(s)
 end
 
 local function Tip(button)
-	GameTooltip:SetOwner(button, "ANCHOR_BOTTOM")
+	GameTooltip:SetOwner(button, "ANCHOR_LEFT")
 	GameTooltip:AddLine(button.tip, 1, 1, 1)
 	if button.hint then GameTooltip:AddLine(button.hint, 0.6, 0.6, 0.6) end
 	GameTooltip:Show()
+end
+
+-- the one showing: a faint wash of the accent colour in a thin outline of it, its icon at full strength; the others
+-- are dimmed and have neither
+local function PaintButton(b, on)
+	local th = Theme.Get()
+	local a = th.accent
+	if on then
+		b.bg:SetColorTexture(a[1], a[2], a[3], 0.16)
+	else
+		b.bg:SetColorTexture(unpack(th.btn))
+	end
+	for _, edge in ipairs(b.edges) do
+		edge:SetColorTexture(a[1], a[2], a[3], 0.65)
+		edge:SetShown(on and true or false)
+	end
+	b.icon:SetVertexColor(1, 1, 1)
+	b.icon:SetAlpha(on and 1 or 0.6)
 end
 
 local function MakeButton()
@@ -1952,12 +1989,7 @@ local function MakeButton()
 	b.hl:SetPoint("TOPLEFT", 1, -1)
 	b.hl:SetPoint("BOTTOMRIGHT", -1, 1)
 	b.hl:SetColorTexture(1, 1, 1, 0.09)             -- (pointing at it: the tile a little lighter)
-	b.bar = b:CreateTexture(nil, "OVERLAY")       -- (gold underline: the view that's showing)
-	b.bar:SetColorTexture(unpack(Theme.Get().accent))
-	b.bar:SetPoint("BOTTOMLEFT", 6, 1)
-	b.bar:SetPoint("BOTTOMRIGHT", -6, 1)
-	b.bar:SetHeight(3)
-	b.bar:Hide()
+	AddEdges(b)                     -- (the outline of the one showing: PaintButton)
 	b.count = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	b.count:SetPoint("BOTTOMRIGHT", 1, 1)
 	b:SetScript("OnEnter", Tip)
@@ -1996,38 +2028,22 @@ function UpdateClear()
 end
 
 
--- Where the buttons go. Over the quest panel the toolbar is the whole tab row: flat tiles that share its width and
--- height, a thin dark line between them. Floating at the right end of the title row they're small tiles side by side.
+-- Where the buttons go: one under the other
 function UI.Arrange()
 	if not bar then return end
-	local shown = {}
-	for _, b in ipairs(buttons) do if b:IsShown() then shown[#shown + 1] = b end end
-	local n = #shown
-	if n == 0 then return end
-	if bar.fill then
-		local w, h = bar:GetWidth() or 0, bar:GetHeight() or 0
-		if w < 10 then w = (tabs and tabs:GetWidth()) or 0 end
-		if h < 10 then h = TABS_H end
-		if w < 10 then return end
-		local tw = w / n
-		local icon = math.max(16, math.min(h - 14, tw - 14, 30))
-		for i, b in ipairs(shown) do
+	local n = 0
+	for _, b in ipairs(buttons) do
+		if b:IsShown() then
 			b:ClearAllPoints()
-			b:SetPoint("TOPLEFT", bar, "TOPLEFT", (i - 1) * tw, 0)
-			b:SetSize(tw, h)
-			local a = b.aspect or 1
-			b.icon:SetSize(icon * math.min(1, a), icon / math.max(1, a))      -- (a picture keeps its proportions)
-		end
-	else
-		for i, b in ipairs(shown) do
-			b:ClearAllPoints()
-			b:SetPoint("LEFT", bar, "LEFT", 4 + (i - 1) * (BTN + GAP), 0)
+			b:SetPoint("TOP", bar, "TOP", 0, -(4 + n * (BTN + GAP)))
 			b:SetSize(BTN, BTN)
 			local a = b.aspect or 1
-			b.icon:SetSize((BTN - 8) * math.min(1, a), (BTN - 8) / math.max(1, a))
+			b.icon:SetSize((BTN - 8) * math.min(1, a), (BTN - 8) / math.max(1, a))      -- (a picture keeps its proportions)
+			n = n + 1
 		end
-		bar:SetSize(8 + n * BTN + (n - 1) * GAP, BTN + (bar.docked and 4 or 8))
 	end
+	if n == 0 then return end
+	bar:SetSize(BTN + 8, 8 + n * BTN + (n - 1) * GAP)
 end
 
 -- /fmdeck edge: the numbers the side panel's edges are placed by (to read where they go wrong)
@@ -2056,7 +2072,7 @@ end
 function UI.Layout()
 	if not bar then return end
 	local specs = {
-		-- the views of the section under the toolbar (the one showing is underlined)
+		-- the views of the section under the toolbar (the one showing is marked)
 		{ icon = "Interface\\Common\\UI-Searchbox-Icon", art = "search", tip = "Map Search", view = "search", onClick = UI.ShowSearch },
 		{ atlas = { "UI-HUD-MicroMenu-Questlog-Up" }, icon = "Interface\\Buttons\\UI-MicroButton-Quest-Up", art = "quests", tip = "Quest Log", view = "quests", onClick = UI.ShowQuests },
 		{ atlas = { "UI-HUD-MicroMenu-Communities-Up", "socialqueuing-icon-group" }, icon = "Interface\\FriendsFrame\\UI-Toast-FriendOnlineIcon", art = "group", tip = "Party, raid and friends", view = "group", onClick = UI.OpenGroup },
@@ -2074,6 +2090,9 @@ function UI.Layout()
 			}
 		end
 	end
+	specs[#specs + 1] = {
+		icon = "Interface\\Icons\\INV_Misc_Spyglass_03", art = "filter", tip = "Map filters", onClick = UI.OpenFilter,
+	}
 	-- FinalMap's settings: the last button
 	specs[#specs + 1] = {
 		icon = "Interface\\Icons\\INV_Misc_Gear_01", art = "settings", tip = "FinalMap settings",
@@ -2087,8 +2106,8 @@ function UI.Layout()
 		do   -- (painted again each time, so a new theme reaches them)
 			local th = Theme.Get()
 			b.bg:SetColorTexture(unpack(th.btn))
-			b.bar:SetColorTexture(unpack(th.accent))
 		end
+		PaintButton(b, false)          -- (every button starts unlit, the ones that are never lit too)
 		b.icon:SetTexCoord(0, 1, 0, 1)
 		if spec.art and CUSTOM[spec.art] then
 			b.aspect = nil
@@ -2112,7 +2131,7 @@ function UI.Layout()
 			if button == "RightButton" then
 				if self.onRight then self.onRight() end
 			elseif self.onClick then
-				self.onClick()
+				self.onClick(self)
 			end
 		end)
 		b:Show()
@@ -2245,7 +2264,7 @@ function Anchor()
 		menu.skinKind = "panelSolid" Restyle(menu) StyleMenuChrome()
 	else
 		sectionMode = false
-		menu:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -4)
+		menu:SetPoint("TOPRIGHT", bar, "TOPLEFT", -4, 0)
 		menu:SetWidth(MENU_W)
 		menu.skinKind = "panel" Restyle(menu) StyleMenuChrome()
 	end
@@ -2266,107 +2285,23 @@ local function QuestCounts()
 	return n, max
 end
 
--- the toolbar's place: at the top of the quest section (over the panel's own search row) while that's open,
--- and the title row's search box takes the whole row; else at the right end of the title row, as before
--- Blizzard's title row (its breadcrumb bar, which our strip covers, and the filter arrow button beside it) is cut short
--- by the quest panel opening: it ends at the map's edge. It's made as long as with the panel closed instead, by the panel's
--- width, so the toolbar and the arrow stay at the window's right end and nothing seems to move.
-local navApplied = 0
-local navGuard = false
-local navBorder                  -- how far the map's edge is inside the window's, measured with the panel closed
-local function ExtendNav()
-	local map = _G.WorldMapFrame
-	local nav = map and map.NavBar
-	if not nav or not nav.GetNumPoints then return end
-	local log = FindLog()
-	local extra = (log and log:IsShown()) and (log:GetWidth() or 0) or 0
-	-- (by the geometry rather than the panel's width alone: the window grows by the panel and its gap and border too, which
-	-- a few pixels' shift showed)
-	-- (what it came to the last time is kept, in the saved settings too, and used at once: the window's own size
-	-- settles a moment after the panel opens, so measured right away it's short, and the title row showed that
-	-- shortfall for a moment and then moved back)
-	local sc = map.ScrollContainer
-	local mr, sr = map:GetRight(), sc and sc:GetRight()
-	local logW = extra
-	if mr and sr then
-		if extra == 0 then
-			navBorder = mr - sr
-			if Deck.db then Deck.db.navBorder = navBorder end
-		else
-			local e = navBorder and ((mr - sr) - navBorder) or nil
-			if e and e > 0 and math.abs(e - logW) < 60 then
-				extra = e
-				if Deck.db then Deck.db.navExtra = e end
-			else
-				local last = Deck.db and Deck.db.navExtra
-				if last and math.abs(last - logW) < 60 then extra = last end
-			end
-		end
-	end
-	if not nav.fmHooked then
-		nav.fmHooked = true
-		-- (the game laying it out again: its values are the new ones, and ours are put on them again)
-		local function Again()
-			if navGuard then return end
-			navApplied = 0
-			ExtendNav()                       -- (at once, in the same frame: never drawn as the game left it)
-			C_Timer.After(0, ExtendNav)
-		end
-		hooksecurefunc(nav, "SetPoint", Again)
-		hooksecurefunc(nav, "SetWidth", Again)
-		hooksecurefunc(nav, "SetSize", Again)
-	end
-	if extra == navApplied then return end
-	local n = nav:GetNumPoints()
-	local pts, found = {}, false
-	for i = 1, n do
-		local point, rel, relPoint, x, y = nav:GetPoint(i)
-		if point and point:find("RIGHT") then
-			x = (x or 0) - navApplied + extra
-			found = true
-		end
-		pts[i] = { point, rel, relPoint, x or 0, y or 0 }
-	end
-	navGuard = true
-	if found then
-		nav:ClearAllPoints()
-		for _, pt in ipairs(pts) do nav:SetPoint(pt[1], pt[2], pt[3], pt[4], pt[5]) end
-	elseif nav.GetWidth then
-		nav:SetWidth((nav:GetWidth() or 0) - navApplied + extra)
-	end
-	navGuard = false
-	navApplied = extra
-end
-
--- the toolbar's place: always at the right end of the title row, with the quest panel open or closed
+-- the toolbar's place: over the map's right edge. Anchored to the map's canvas, so with the sidebar open it is just
+-- left of it. Lower in a dungeon's view, whose own bar has its close button in that corner.
+local barDrop
 local function PlaceBar()
+	local map = _G.WorldMapFrame
+	if not (bar and map) then return end
+	local drop = BAR_INSET + ((mod.DungeonViewShown and mod.DungeonViewShown()) and DUNGEON_HEAD or 0)
+	if drop == barDrop then return end
+	barDrop = drop
 	bar:ClearAllPoints()
-	bar:SetParent(strip)
-	bar:SetFrameStrata("HIGH")
-	bar:SetFrameLevel(strip:GetFrameLevel() + 2)
-	bar:SetPoint("RIGHT", strip, "RIGHT", -10, 0)
-	bar.fill = false
-	if bar.bg then bar.bg:SetShown(true) end
-	for _, e in ipairs(bar.edges or {}) do e:SetShown(true) end
-	ExtendNav()
-	C_Timer.After(0.15, ExtendNav)           -- (the window's own size settles a moment after the panel opens: measured again)
-	UI.Arrange()
+	bar:SetPoint("TOPRIGHT", map.ScrollContainer or map, "TOPRIGHT", -BAR_INSET, -drop)
 end
 
-local function PaintButton(b, on)
-	-- (the one showing: its icon at full strength and a gold underline; the others a little dimmer; no frame)
-	local th = Theme.Get()
-	b.bg:SetColorTexture(unpack(th.btn))
-	b.bar:SetColorTexture(unpack(th.accent))
-	b.bar:SetShown(on and true or false)
-	b.icon:SetAlpha(on and 1 or 0.72)
-end
-
--- which view the section shows (underlined on the toolbar), and the quest count
+-- which view the section shows (marked on the toolbar), and the quest count
 function UpdateTabs()
 	if not bar or not menu then return end
 	local log = FindLog()
-	if tabs then tabs:SetShown(log and log:IsShown() and true or false) end
 	-- (the one view showing is the one lit: a shortcut's own results light that shortcut, Find me lights itself)
 	local function ShortcutShowing(s)
 		return menu:IsShown() and state.kind == "results" and state.cat and state.cat.key == s.cat and state.sub == s.sub
@@ -2375,7 +2310,8 @@ function UpdateTabs()
 	for _, b in ipairs(buttons) do
 		if b.shortcut and ShortcutShowing(b.shortcut) then anyShortcut = true end
 	end
-	local view = "quests"
+	-- (with the sidebar closed, none is lit)
+	local view = (log and log:IsShown()) and "quests" or nil
 	if menu:IsShown() then
 		view = (state.kind == "group" and "group") or ((state.kind == "quests" or state.kind == "quest") and "quests") or (state.kind == "me" and "me")
 			or (anyShortcut and "shortcut") or "search"
@@ -2439,78 +2375,15 @@ function UI.ShowQuests()
 	UpdateTabs()
 end
 
--- Blizzard's quest panel is moved down by the toolbar's height, so it starts under the toolbar (and its own
--- search row, which the toolbar used to cover, shows). Blizzard puts its own anchors back whenever it lays the
--- map out: that's noticed (not our own changes), and the move is made again, once, a frame later. Out of combat.
-local logApplying = false
-local logNeeds = true           -- Blizzard's anchors are in place, not yet moved
-local logShifted = false
-
--- the toolbar's backing: in the strip above the panel once that's moved; over the panel's top row if it couldn't be
-local function PlaceTabs()
-	local log = FindLog()
-	if not (tabs and log) then return end
-	tabs:ClearAllPoints()
-	if logShifted then
-		tabs:SetPoint("BOTTOMLEFT", log, "TOPLEFT", 0, 0)
-		tabs:SetPoint("BOTTOMRIGHT", log, "TOPRIGHT", 0, 0)
-	else
-		tabs:SetPoint("TOPLEFT", log, "TOPLEFT", 0, 0)
-		tabs:SetPoint("TOPRIGHT", log, "TOPRIGHT", 0, 0)
-	end
-end
-
-local function ShiftLog()
-	local log = FindLog()
-	if not log or logApplying or not logNeeds or InCombatLockdown() then return end
-	local n = log:GetNumPoints()
-	if n == 0 then return end
-	local pts = {}
-	for i = 1, n do pts[i] = { log:GetPoint(i) } end
-	logApplying = true
-	local moved = false
-	log:ClearAllPoints()
-	for _, pt in ipairs(pts) do
-		local point, rel, relPoint, x, y = pt[1], pt[2], pt[3], pt[4], pt[5]
-		if point:find("^TOP") then y = (y or 0) - TABS_H moved = true end
-		log:SetPoint(point, rel, relPoint, x or 0, y or 0)
-	end
-	-- (anchored from the bottom and sized: shorter by the toolbar's height instead)
-	if not moved and log:GetHeight() and log:GetHeight() > TABS_H + 100 then
-		log:SetHeight(log:GetHeight() - TABS_H)
-		moved = true
-	end
-	logApplying = false
-	logNeeds = false
-	logShifted = moved
-	PlaceTabs()
-	if menu and menu:IsShown() then Anchor() Refresh() end
-end
-
--- the dark backing of the quest section's top row: it holds the toolbar and covers the panel's own search row
+-- the quest section's events: the list kept up to date, and following the panel opening and closing
 local questPending = false
 local function BuildTabs(map)
 	local log = FindLog()
 	if not log then return end
 	tabs = CreateFrame("Frame", "FinalMapDeckTabs", map)
-	tabs:SetFrameStrata("DIALOG")      -- (over the quest panel, which is HIGH; under the settings window)
-	tabs:SetFrameLevel(2)
-	PlaceTabs()
-	tabs:SetHeight(TABS_H)
-	tabs:EnableMouse(false)            -- (the title row, made long enough to cover this, holds the toolbar: nothing here is drawn)
-	tabs:SetAlpha(0)
-
-	-- Blizzard laying the panel out again: its anchors are back, the move is made again
-	hooksecurefunc(log, "SetPoint", function()
-		if logApplying then return end
-		logNeeds = true
-		C_Timer.After(0, ShiftLog)
-	end)
 	tabs:RegisterEvent("QUEST_LOG_UPDATE")
 	tabs:RegisterEvent("QUEST_WATCH_LIST_CHANGED")
-	tabs:RegisterEvent("PLAYER_REGEN_ENABLED")
 	tabs:SetScript("OnEvent", function(_, event)
-		if event == "PLAYER_REGEN_ENABLED" then ShiftLog() end
 		if (event == "QUEST_LOG_UPDATE" or event == "QUEST_WATCH_LIST_CHANGED") and menu:IsShown() and state.kind == "quests" and not questPending then
 			questPending = true
 			C_Timer.After(0.3, function()
@@ -2528,15 +2401,13 @@ local function BuildTabs(map)
 		end
 		UpdateTabs()
 	end)
-	ShiftLog()
-	-- the quest panel opening or closing: the list and the toolbar move between it and the title row
+	-- the quest panel opening or closing: the list moves into it or out of it
 	local function Moved()
 		if menu:IsShown() then Anchor() Refresh() end
 		if OwnQuests() and not menu:IsShown() then
 			local l = FindLog()
 			if l and l:IsShown() then UI.QuestViewOnly() end
 		end
-		PlaceBar()
 		UpdateTabs()
 		-- (the window's layout settles a moment after the panel opens: the list's edge is measured again then)
 		C_Timer.After(0.15, function()
@@ -2549,7 +2420,7 @@ local function BuildTabs(map)
 	log:HookScript("OnHide", function()
 		-- (the panel closed, by the map's own question-mark button or any other way: the list in it goes with it, so the
 		-- map has the whole width; as its x does)
-		if menu:IsShown() and sectionMode and not logApplying and not InCombatLockdown() then menu:Hide() end
+		if menu:IsShown() and sectionMode and not InCombatLockdown() then menu:Hide() end
 		Moved()
 	end)
 	-- the quest log's key (and the game's own ways to open it): back to the quest view
@@ -2563,7 +2434,6 @@ local function BuildTabs(map)
 			end)
 		end
 	end
-	PlaceBar()
 	UpdateTabs()
 end
 
@@ -2840,14 +2710,14 @@ Theme.Register(function()
 	UpdateTabs()
 end)
 
--- The clear button: over the map's top right corner, a red X and "Clear FinalMap Waypoints", only while there's
+-- The clear button: left of the toolbar, a red X and "Clear FinalMap Waypoints", only while there's
 -- something of ours on the map (UpdateClear shows and hides it).
-local function BuildClear(map, anchor)
+local function BuildClear(map)
 	local b = CreateFrame("Button", "FinalMapDeckClear", map)
 	b:SetFrameStrata("DIALOG")
 	b:SetFrameLevel(1)
 	b:SetHeight(30)
-	b:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", -14, -14)
+	b:SetPoint("TOPRIGHT", bar, "TOPLEFT", -8, 0)
 	Skin(b, "panel")
 	b.icon = b:CreateTexture(nil, "OVERLAY")
 	b.icon:SetTexture("Interface\\Buttons\\UI-StopButton")
@@ -2873,6 +2743,104 @@ local function BuildClear(map, anchor)
 end
 
 
+-- No top bar: Blizzard's zone breadcrumb and the filter arrow beside it are hidden, and the room above the map is
+-- cut down to the window's title bar, so the map starts right under it. Blizzard showing them or sizing that room
+-- again is undone. Only frames' visibility and size are touched (no fields written on Blizzard's frames).
+local TITLE_H = 24           -- the room left above the map: the window's title bar
+local function RemoveTopBar(map)
+	local function Gone(f)
+		if not f then return end
+		local function Hide()
+			if not (InCombatLockdown() and f:IsProtected()) then f:Hide() end
+		end
+		hooksecurefunc(f, "Show", Hide)
+		hooksecurefunc(f, "SetShown", function(_, shown) if shown then Hide() end end)
+		Hide()
+	end
+	-- the round map picture in the window's top-left corner: the frame in its no-portrait form (its corner art too),
+	-- as the game does for the full-screen map; again whenever the game brings it back
+	local function NoPortrait()
+		local f = map.BorderFrame
+		if not f then return end
+		if type(_G.ButtonFrameTemplate_HidePortrait) == "function" then pcall(ButtonFrameTemplate_HidePortrait, f)
+		elseif f.SetPortraitShown then pcall(f.SetPortraitShown, f, false) end
+		local portrait = f.PortraitContainer or f.portrait or _G.WorldMapFramePortrait
+		if portrait then portrait:Hide() end
+	end
+	for _, name in ipairs({ "Minimize", "Maximize", "SetDisplayState" }) do
+		if map[name] then hooksecurefunc(map, name, NoPortrait) end
+	end
+	map:HookScript("OnShow", NoPortrait)
+	NoPortrait()
+	Gone(map.NavBar)
+	-- Blizzard's map pin button (top-left of the map): found as WorldMap.lua finds it, by what it can do
+	for _, f in ipairs(map.overlayFrames or {}) do
+		if f.SetActive and f.ActiveTexture then Gone(f) end
+	end
+	-- the sidebar's show / hide button in the map's bottom-right corner (the toolbar opens it, its x closes it):
+	-- Blizzard's, and FinalMap's copy of it for the full-screen map, which may be made after this
+	Gone(map.SidePanelToggle)
+	local maxToggle
+	local function MaxToggle()
+		if maxToggle or not mod.maxLogToggle then return end
+		maxToggle = mod.maxLogToggle
+		Gone(maxToggle)
+	end
+	map:HookScript("OnShow", function() MaxToggle() C_Timer.After(0, MaxToggle) end)
+	MaxToggle()
+	local border = map.BorderFrame
+	Gone(border and border.InsetBorderTop)          -- (the line under the bar, where the window has one)
+
+	-- (that room is a frame the map's canvas hangs under. The game sizes it by its anchors, a BOTTOMRIGHT point set
+	-- again whenever the quest panel opens or closes, so SetHeight does nothing: that point is the one moved)
+	local spacer = map.TitleCanvasSpacerFrame
+	if spacer then
+		local busy = false
+		local function Shrink()
+			if busy or (InCombatLockdown() and map:IsProtected()) then return end
+			busy = true
+			local anchored = false
+			for i = 1, spacer:GetNumPoints() do
+				local point, rel, relPoint, x, y = spacer:GetPoint(i)
+				if point and point:find("^BOTTOM") and relPoint and relPoint:find("^TOP") then
+					anchored = true
+					if math.abs((y or 0) + TITLE_H) > 0.5 then spacer:SetPoint(point, rel, relPoint, x, -TITLE_H) end
+				end
+			end
+			if not anchored and math.abs((spacer:GetHeight() or 0) - TITLE_H) > 0.5 then spacer:SetHeight(TITLE_H) end
+			busy = false
+		end
+		hooksecurefunc(spacer, "SetPoint", Shrink)
+		hooksecurefunc(spacer, "SetHeight", Shrink)
+		hooksecurefunc(spacer, "SetSize", Shrink)
+		map:HookScript("OnShow", Shrink)
+		Shrink()
+	end
+
+	-- Blizzard's map filter button (the arrow in a box): the small button in the overlay's top-right corner. It has no
+	-- name, so it's known by its place, once the map has laid itself out (looked for each time it opens, until found)
+	local function Unseen()
+		filterButton:SetAlpha(0)
+		filterButton:EnableMouse(false)
+	end
+	local function Filter()
+		local sc = map.ScrollContainer
+		local right, top = sc and sc:GetRight(), sc and sc:GetTop()
+		if filterButton then Unseen() return end
+		if not (right and top) then return end
+		for _, f in ipairs(map.overlayFrames or {}) do
+			local r, t, w = f:GetRight(), f:GetTop(), f:GetWidth()
+			if r and t and w and w >= 16 and w <= 40 and math.abs(r - right) <= 48 and math.abs(t - top) <= 48 then
+				filterButton = f
+				Unseen()
+				return
+			end
+		end
+	end
+	map:HookScript("OnShow", function() C_Timer.After(0, Filter) C_Timer.After(0.2, Filter) end)
+	if map:IsShown() then Filter() end
+end
+
 function UI.Init()
 	if bar then return end
 	local map = _G.WorldMapFrame
@@ -2880,31 +2848,29 @@ function UI.Init()
 		Deck.Print("the world map frame wasn't found; FinalMap can't show its bar.")
 		return
 	end
-	local anchor = map.ScrollContainer or map
-	-- The map's title row: its zone-name (breadcrumb) bar is covered by a bar of our own, holding the search box
-	-- with the toolbar at its right end. Without that bar (another map skin): ours, at the top of the map.
+	-- strip: what the sidebar's list and the search box hang from, over the map's title row (nothing of it is drawn)
 	local nav = map.NavBar
 	strip = CreateFrame("Frame", "FinalMapDeckStrip", map)
 	strip:SetFrameStrata("HIGH")      -- (over the map; under the settings window, which is DIALOG)
-	bar = CreateFrame("Frame", "FinalMapDeckBar", strip)
 	if nav and nav.GetObjectType then
 		strip:SetAllPoints(nav)
-		bar.docked = true
-		bar:SetPoint("RIGHT", strip, "RIGHT", -10, 0)
-		Skin(bar, "bar")
 	else
-		strip:SetSize(MENU_W + 140, BTN + 8)
-		strip:SetPoint("TOP", anchor, "TOP", 0, -10)
-		Skin(strip, "strip")
-		bar:SetPoint("RIGHT", strip, "RIGHT", -4, 0)
-		Skin(bar, "bar")
+		strip:SetSize(MENU_W, BTN + 8)
+		strip:SetPoint("TOP", map.ScrollContainer or map, "TOP", 0, -10)
 	end
+	bar = CreateFrame("Frame", "FinalMapDeckBar", map)
+	bar:SetFrameStrata("DIALOG")      -- (over the map and what's on it)
+	bar:SetFrameLevel(2)
+	bar:EnableMouse(true)             -- (a click between the buttons doesn't reach the map)
+	Skin(bar, "panel")
+	PlaceBar()
 	BuildSearch()
-	BuildClear(map, anchor)
+	BuildClear(map)
+	RemoveTopBar(map)
 	-- (a trail, a pin or a waypoint can change from many places: the clear button looks again a few times a second)
 	local clearAcc = 0
-	bar:SetScript("OnSizeChanged", function() UI.Arrange() end)
 	bar:SetScript("OnUpdate", function(_, elapsed)
+		PlaceBar()
 		clearAcc = clearAcc + elapsed
 		if clearAcc > 0.3 then clearAcc = 0 UpdateClear() end
 	end)

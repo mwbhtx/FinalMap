@@ -1549,11 +1549,15 @@ function S.BuildNow(parent, artLevel, range, iconLevel)
 				cf:SetFrameLevel(citiesRoot:GetFrameLevel())
 				local tex = cf:CreateTexture(nil, "ARTWORK")
 				tex:SetTexture(TEX .. "MapExtra\\" .. info.mapID, nil, nil, "LINEAR")
-				-- (the picture is square, the island in it with a margin of about a tenth each side: centred on the
-				-- zone, sized by its larger side, as the picture's maker laid it out)
+				-- (where the minimap picture's square lies on the zone map, as shares of that map: its left, its top, and its
+				-- side as a share of the width. From the player's position read in Shen'dar Village (0.456, 0.455) and
+				-- the map's size (5562 x 3708 yards). The other two pictures are framed a little differently from it,
+				-- stretched mostly top to bottom: fitted to it by ten landmarks, to about a pixel in 1024)
 				local rw, rh = (r - l) * W, (b - t) * H
-				local size = math.max(rw, rh) * 1.2
-				Record(tex, (l + r) / 2 * W - size / 2, (t + b) / 2 * H - size / 2, size, size)
+				local ART_LEFT, ART_TOP, ART_SIDE = 0.135, -0.034, 0.745
+				local ax, ay, size = l * W + ART_LEFT * rw, t * H + ART_TOP * rh, ART_SIDE * rw
+				local px, py, pw, ph = ax + 0.01397 * size, ay + 0.02349 * size, 0.9848 * size, 0.9491 * size
+				Record(tex, px, py, pw, ph)
 				S.islandTex = S.islandTex or {}
 				S.islandTex[#S.islandTex + 1] = tex
 				-- (and its detailed map, the zone with its places named, drawn over the same square: what the picture
@@ -1563,7 +1567,7 @@ function S.BuildNow(parent, artLevel, range, iconLevel)
 				af:SetFrameLevel(citiesRoot:GetFrameLevel())
 				local dt = af:CreateTexture(nil, "ARTWORK")
 				dt:SetTexture(TEX .. "MapExtra\\" .. info.mapID .. "d", nil, nil, "TRILINEAR")
-				Record(dt, (l + r) / 2 * W - size / 2, (t + b) / 2 * H - size / 2, size, size)
+				Record(dt, px, py, pw, ph)
 				S.islandTex[#S.islandTex + 1] = dt
 				S.IslandTone()
 				-- (and its minimap, stitched from the game's: over the detailed map by the minimap's own mix, as the
@@ -1573,7 +1577,7 @@ function S.BuildNow(parent, artLevel, range, iconLevel)
 				mf:SetFrameLevel(citiesRoot:GetFrameLevel() + 1)
 				local mt = mf:CreateTexture(nil, "ARTWORK")
 				mt:SetTexture(TEX .. "MapExtra\\" .. info.mapID .. "m", nil, nil, "TRILINEAR")
-				Record(mt, (l + r) / 2 * W - size / 2, (t + b) / 2 * H - size / 2, size, size)
+				Record(mt, ax, ay, size, size)
 				mf:SetAlpha(0) mf:Hide()
 				local p = Place(info.mapID)
 				-- the hand-over by how big the island is on screen (screen px per art px, as Baked's FADE is): the
