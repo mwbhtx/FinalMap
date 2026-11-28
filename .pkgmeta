@@ -9,3 +9,4 @@ ignore:
   - .pkgmeta
   - .gitignore
   - tools
+  - release
