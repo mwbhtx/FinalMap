@@ -17,6 +17,7 @@ local L = ns.L
 local d = mod.defaults
 d.menuPos = false               -- { left, top, screen = true } on the screen once dragged (one on the map, from before: dropped)
 d.menuOpen = false
+d.openSearch = true             -- the map opens with the sidebar on its search (Deck/UI.lua)
 d.menuDock = false             -- (FinalMap) not used: the settings window opens centred on the screen
 d.menuWidth = 700             -- floating settings panel width
 d.menuHeight = false         -- optional manually chosen height (false: fit contents)
@@ -237,6 +238,26 @@ local function Rows()
 	}
 	if mod.defaults.allQuests ~= nil then        -- (Quests.lua: WoW Forever's toc loads it, retail's doesn't)
 		rows[#rows + 1] = optRow(L["Quests from every zone"], "allQuests", { atlas = "UI-QuestPoi-QuestNumber", texture = "Interface\\GossipFrame\\ActiveQuestIcon" })
+		-- on: FinalMap's own icons for quests; off: Blizzard's pins on the zone the map is on
+		rows[#rows + 1] = row(L["FinalMap quest icons"], "ownQuestIcons", { atlas = "UI-QuestPoi-QuestNumber-SuperTracked", texture = "Interface\\GossipFrame\\ActiveQuestIcon" },
+			function() return db.ownQuestIcons ~= false end,
+			function(v)
+				db.ownQuestIcons = v and true or false
+				mod:Refresh()
+				if mod.RefreshQuests then mod:RefreshQuests() end
+			end)
+	end
+	-- the objective dots (Deck/Dots.lua), each map on its own
+	for _, r in ipairs({
+		{ L["Objective dots on the world map"], "dotsMap", Icon("INV_Misc_Map_01") },
+		{ L["Objective dots on the minimap"], "dotsMinimap", Icon("INV_Misc_Spyglass_03") },
+		{ L["Dots for the focused quest only"], "dotsFocused", Icon("INV_Misc_Spyglass_02") },
+	}) do
+		local key = r[2]
+		rows[#rows + 1] = row(r[1], key, r[3], function() return db[key] end, function(v)
+			db[key] = v and true or false
+			if mod.RefreshDots then mod.RefreshDots() end
+		end)
 	end
 	-- Questie's quest icons: its own "Enable Map Icons" setting, switched as its options do
 	if questie then
@@ -312,6 +333,8 @@ local function Rows()
 	rows[#rows + 1] = optRow(L["Zone highlight on hover"], "hoverHighlight", Icon("Spell_Holy_MindVision"))
 	rows[#rows + 1] = optRow(L["Zone levels"], "zoneLevels", Icon("Spell_ChargePositive"))
 	rows[#rows + 1] = optRow(L["Coordinates"], "coords", Icon("INV_Misc_Spyglass_03"))
+	rows[#rows + 1] = row(L["Always open with search"], "openSearch", Icon("INV_Misc_Spyglass_02"), function() return db.openSearch end,
+		function(v) db.openSearch = v and true or false end)
 	rows[#rows + 1] = row(L["Minimap button"], "minimapButton", FINALMAP_ICON, function() return db.minimapButton end,
 		function(v)
 			db.minimapButton = v
@@ -360,7 +383,14 @@ local function Rows()
 	rows[#rows + 1] = { L["Tools"] }
 	if mod.TogglePaint then
 		rows[#rows + 1] = row(L["Map notes"], "paint", Icon("INV_Misc_Note_02"), function() return mod:IsPainting() end,
-			function(v) mod:TogglePaint(v) end)
+			function(v)
+				local worldMap = _G.WorldMapFrame
+				if v and worldMap and not worldMap:IsShown() then      -- (they're drawn on the map)
+					if InCombatLockdown() then return end
+					ToggleWorldMap()
+				end
+				mod:TogglePaint(v)
+			end)
 	end
 	if mod.ToggleDebugOverlay then
 		rows[#rows + 1] = row(L["Debug overlay (FPS)"], "debug", Icon("INV_Misc_PocketWatch_01"), function() return mod:IsDebugOverlay() end,
@@ -901,6 +931,37 @@ local function CheckBox(parent)
 	return cb
 end
 
+-- the settings search: the box's words (nil: none), and whether a text has all of them
+local function SearchWords()
+	local text = menu.search and strtrim((menu.search:GetText() or ""):lower()) or ""
+	if text == "" then return end
+	local words = {}
+	for w in text:gmatch("%S+") do words[#words + 1] = w end
+	return words
+end
+
+local function Matches(text, words)
+	text = tostring(text or ""):lower()
+	for _, w in ipairs(words) do
+		if not text:find(w, 1, true) then return false end
+	end
+	return true
+end
+
+-- every tab's rows that match, each under its section's heading (a heading's own name counts: all its rows)
+local function SearchRows(rows, words)
+	local out, head, headUp = {}, nil, false
+	for _, r in ipairs(rows) do
+		if not r[2] then
+			head, headUp = r, false
+		elseif Matches(r[1] .. " " .. (r.note or "") .. " " .. (head and head[1] or ""), words) then
+			if head and not headUp then out[#out + 1] = head headUp = true end
+			out[#out + 1] = r
+		end
+	end
+	return out
+end
+
 local ROW_H = 22
 local NOTE_H = 12               -- (a row's note, its second line)
 local filling = false
@@ -911,7 +972,9 @@ Fill = function()
 		local on = b.key == tab
 		if b.SetSelected then b:SetSelected(on) elseif on then b:LockHighlight() else b:UnlockHighlight() end
 	end
-	local rows = TabRows(Rows(), tab)
+	local words = SearchWords()
+	local rows
+	if words then rows = SearchRows(Rows(), words) else rows = TabRows(Rows(), tab) end
 	-- two columns of whole sections, as even as they'll go (each column keeps the sections' order)
 	local sections = {}
 	for _, row in ipairs(rows) do
@@ -948,7 +1011,13 @@ Fill = function()
 		return h
 	end
 	local pick, best = 0, math.huge
-	for mask = 0, 2 ^ #sections - 1 do
+	if #sections > 10 then                  -- (a search's many: each to the shorter column instead)
+		local a, b = 0, 0
+		for i, s in ipairs(sections) do
+			if a <= b then a = a + Height(s) else b = b + Height(s) pick = pick + 2 ^ (i - 1) end
+		end
+	end
+	for mask = 0, #sections > 10 and -1 or 2 ^ #sections - 1 do
 		local a, b, m = 0, 0, mask
 		for _, s in ipairs(sections) do
 			if m % 2 == 1 then b = b + Height(s) else a = a + Height(s) end
@@ -1045,9 +1114,18 @@ Fill = function()
 		end
 		tallest = math.max(tallest, -y)
 	end
+	-- the sliders: on the look's tab; searching, those that match
+	local shown = menu.layoutSliders(words)
+	local look
+	if words then look = shown > 0 else look = tab == "look" end
+	if not menu.none then
+		menu.none = checks:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+		menu.none:SetPoint("TOPLEFT", 4, -4)
+		menu.none:SetText(L["No settings match."])
+	end
+	menu.none:SetShown(words ~= nil and #rows == 0 and not look)
+	if menu.none:IsShown() then tallest = 24 end
 	checks:SetHeight(math.max(1, tallest))
-	-- the sliders: on the look's tab
-	local look = tab == "look"
 	menu.sliders:SetShown(look)
 	if look then
 		zoomRow:Fill()
@@ -1068,7 +1146,7 @@ Fill = function()
 	local minHeight = checks.top + footerHeight + 80  -- retain a usable scroll viewport
 	local maxHeight = math.max(minHeight, available)
 	local naturalHeight = checks.top + bodyHeight + footerHeight
-	local requestedHeight = tonumber(mod.db.menuHeight) or naturalHeight
+	local requestedHeight = (words and menu.searchHeight) or tonumber(mod.db.menuHeight) or naturalHeight
 	local height = math.min(maxHeight, math.max(minHeight, requestedHeight))
 	local viewport = math.max(1, height - checks.top - footerHeight)
 	menu:SetHeight(height)
@@ -1078,8 +1156,9 @@ Fill = function()
 	bodyBar:SetMinMaxValues(0, math.max(1, overflow))
 	bodyBar:SetHeight(math.max(24, viewport - 4))
 	bodyBar:SetShown(overflow > 1)
-	local target = mod.db.menuTab ~= bodyScroll.lastTab and 0 or bodyScroll:GetVerticalScroll()
-	bodyScroll.lastTab = mod.db.menuTab
+	local showing = words and table.concat(words, " ") or mod.db.menuTab
+	local target = showing ~= bodyScroll.lastTab and 0 or bodyScroll:GetVerticalScroll()
+	bodyScroll.lastTab = showing
 	target = math.min(overflow, math.max(0, target))
 	bodyBar:SetValue(target)
 	bodyScroll:SetVerticalScroll(target)
@@ -1138,10 +1217,34 @@ LightToggle = function()
 	end
 end
 
+-- The settings and the map are each their own: opened with the map closed, the menu stands alone on the screen (and
+-- stays when the map is opened and closed around it); opened over the map, it's the map's, and closes with it. Over
+-- an open map it's the map's child either way, or a full-screen map would cover it
+function mod.MenuHome(parent)
+	if menu:GetParent() == parent then return end
+	menu:SetParent(parent)
+	menu:SetFrameStrata("DIALOG")
+	menu:SetFrameLevel(menu.level)
+end
+
 SetOpen = function(on)
 	mod.db.menuOpen = on and true or false
 	if on then mod.db.menuPos = false end   -- (FinalMap) always opens centred
-	if on then Fill() Place() menu:Show() else menu:Hide() end
+	if on then
+		menu.alone = not map:IsShown() and not PadView()
+		mod.MenuHome(menu.alone and UIParent or map)
+	end
+	if on then
+		Fill()
+		Place()
+		menu:Show()
+		-- (over the window's border, drawn on a frame of its own far above the window: behind it the X was unseen. Set
+		-- at each opening, as moving the window between the map and the screen shifts the levels)
+		menu.close:SetFrameLevel(math.min(10000, menu:GetFrameLevel() + 600))
+		menu.close:Show()
+	else
+		menu:Hide()
+	end
 	LightToggle()
 end
 
@@ -1160,6 +1263,7 @@ local function SliderRow(parent, width, spec)
 	local label = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	label:SetPoint("LEFT", icon, "RIGHT", 6, 0)
 	label:SetText(spec.label)
+	f.settingName = spec.label
 	f.value = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	f.value:SetPoint("TOPRIGHT", -4, -2)
 	f.value:SetWidth(44)
@@ -1353,7 +1457,8 @@ function mod:SetupPanel(worldMap)
 	-- (over the quest log, which Blizzard puts in the HIGH strata: the map's own is lower, so at any
 	-- frame level the menu went behind it where they overlap)
 	menu:SetFrameStrata("DIALOG")
-	menu:SetFrameLevel(level + 5)
+	menu.level = level + 5
+	menu:SetFrameLevel(menu.level)
 	local titleH = Dress(menu)
 	menu:EnableMouse(true)
 	menu:SetMovable(true)
@@ -1373,6 +1478,7 @@ function mod:SetupPanel(worldMap)
 	-- the close button over everything else in the menu, and a little easier to catch than it looks;
 	-- Escape closes the menu too (the map stays open)
 	local close = CreateFrame("Button", nil, menu, "UIPanelCloseButton")
+	menu.close = close
 	close:SetFrameLevel(menu:GetFrameLevel() + 20)
 	close:SetHitRectInsets(-4, -4, -4, -4)
 	close:SetScript("OnClick", function() SetOpen(false) end)
@@ -1401,6 +1507,32 @@ function mod:SetupPanel(worldMap)
 	local inner = W - 2 * PAD
 	local y = -titleH - 12
 	if titleH == 0 then y = -30 end
+	-- the settings search
+	do
+		local box = CreateFrame("EditBox", nil, menu, "SearchBoxTemplate")
+		box:SetHeight(20)
+		box:SetPoint("TOPLEFT", PAD + 8, y)
+		box:SetPoint("TOPRIGHT", -(PAD + 4), y)
+		box:SetAutoFocus(false)
+		if box.Instructions then box.Instructions:SetText(L["Search settings..."]) end
+		box:HookScript("OnTextChanged", function(self)
+			local on = strtrim(self:GetText() or "") ~= ""
+			if on and not menu.searchHeight then menu.searchHeight = menu:GetHeight() end
+			if not on then menu.searchHeight = nil end
+			if menu:IsShown() and menu.layoutSliders then Fill() end
+		end)
+		-- (Escape: first the search cleared, then the box let go)
+		box:SetScript("OnEscapePressed", function(self)
+			if self:GetText() ~= "" then self:SetText("") else self:ClearFocus() end
+		end)
+		box:SetScript("OnEnterPressed", box.ClearFocus)
+		menu:HookScript("OnHide", function()
+			box:SetText("")
+			box:ClearFocus()
+		end)
+		menu.search = box
+		y = y - 28
+	end
 	-- (FinalMap) its own search shortcuts here, where OpenMap's "Find a place" box was: the map's search is in its title row
 	if mod.BuildDeckShortcuts then y = y - mod.BuildDeckShortcuts(menu, PAD + 6, y, inner - 8) end
 
@@ -1451,6 +1583,7 @@ function mod:SetupPanel(worldMap)
 		b:SetPoint("BOTTOMLEFT", menu, "TOPLEFT", tx, y - 32)
 		b:SetScript("OnClick", function()
 			mod.db.menuTab = t.key
+			menu.search:SetText("")            -- (a tab picked: out of the search)
 			if PlaySound and SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB then PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB) end
 			Fill()
 		end)
@@ -1544,6 +1677,24 @@ function mod:SetupPanel(worldMap)
 		fmt = "%d%%", show = function(v) return math.floor(v * 100 + 0.5) end,
 		tip = L["FinalMap's icons on the map at this size: dungeons, flight masters, boats, townsfolk, your pins. Questie's icons have their own size, in Questie's options."] })
 	menu.extraRows[#menu.extraRows + 1] = made.iconSize
+	made.questSize = SliderRow(sliders, COL, { label = L["Quest marker size"], icon = Icon("INV_Misc_Book_08"), range = mod.ICON_SCALE,
+		get = function() return mod.db.questScale or 1 end,
+		set = function(v) mod.db.questScale = v if mod.RefreshQuests then mod:RefreshQuests() end end,
+		fmt = "%d%%", show = function(v) return math.floor(v * 100 + 0.5) end,
+		tip = L["The quest icons FinalMap draws, at this size (on top of Icon size)."] })
+	menu.extraRows[#menu.extraRows + 1] = made.questSize
+	made.questMark = SliderRow(sliders, COL, { label = L["Quest symbol size"], icon = Icon("INV_Misc_Book_08"), range = mod.ICON_SCALE,
+		get = function() return mod.db.questMarkScale or 1 end,
+		set = function(v) mod.db.questMarkScale = v if mod.RefreshQuests then mod:RefreshQuests() end end,
+		fmt = "%d%%", show = function(v) return math.floor(v * 100 + 0.5) end,
+		tip = L["The symbol inside a quest marker, at this size."] })
+	menu.extraRows[#menu.extraRows + 1] = made.questMark
+	made.dotSize = SliderRow(sliders, COL, { label = L["Objective dot size"], icon = Icon("INV_Misc_Book_08"), range = mod.ICON_SCALE,
+		get = function() return mod.db.dotScale or 1 end,
+		set = function(v) mod.db.dotScale = v if mod.RefreshDots then mod.RefreshDots() end end,
+		fmt = "%d%%", show = function(v) return math.floor(v * 100 + 0.5) end,
+		tip = L["The quest objective dots, on the world map and the minimap."] })
+	menu.extraRows[#menu.extraRows + 1] = made.dotSize
 	made.arrowSize = SliderRow(sliders, COL, { label = L["Arrow size"], icon = { texture = "Interface\\Minimap\\MinimapArrow" }, range = mod.ARROW_SCALE,
 		get = function() return mod.db.playerArrowScale or 1 end,
 		set = function(v) mod.db.playerArrowScale = v mod:Refresh() if ns.NotifyOptions then ns.NotifyOptions() end end,
@@ -1580,16 +1731,40 @@ function mod:SetupPanel(worldMap)
 	end
 	-- each column's sliders need to move when the panel grows wider.
 	local sliderColumns = {
-		{ "zoom", "icons", "iconSize", "arrowSize", "windowScale", "brightness", "colorMatch", "desaturate" },
+		{ "zoom", "icons", "iconSize", "questSize", "questMark", "dotSize", "arrowSize", "windowScale", "brightness", "colorMatch", "desaturate" },
 		{ "from", "minimapMix", "opacity", "darkening", "moveFade", "mapFpsCap" },
 	}
-	local function LayoutSliders()
+	local function LayoutSliders(words)
+		for _, entry in ipairs(sliderHeads) do
+			entry.head:SetShown(not words)
+			entry.rule:SetShown(not words)
+		end
+		if words then
+			local n = 0
+			for _, list in ipairs(sliderColumns) do
+				for _, key in ipairs(list) do
+					local r = made[key]
+					if r then
+						local hit = Matches(r.settingName, words)
+						r:SetShown(hit)
+						if hit then
+							r:SetWidth(COL)
+							r:ClearAllPoints()
+							r:SetPoint("TOPLEFT", (n % 2) * (COL + 16), -math.floor(n / 2) * (SLIDER_H + 2))
+							n = n + 1
+						end
+					end
+				end
+			end
+			return math.ceil(n / 2) * (SLIDER_H + 2), n
+		end
 		local height = 0
 		for col, list in ipairs(sliderColumns) do
 			local y = -22
 			for _, key in ipairs(list) do
 				local r = made[key]
 				if r then
+					r:Show()
 					r:SetWidth(COL)
 					r:ClearAllPoints()
 					r:SetPoint("TOPLEFT", (col - 1) * (COL + 16), y)
@@ -1618,6 +1793,14 @@ function mod:SetupPanel(worldMap)
 	end)
 	defaults:SetScript("OnLeave", GameTooltip_Hide)
 	sliders:SetHeight(height + 4 + 22 + 4)
+	-- (for Fill: laid out for the search or not; how many show)
+	function menu.layoutSliders(words)
+		local h, n = LayoutSliders(words)
+		defaults:SetShown(not words)
+		resetWindow:SetShown(not words)
+		sliders:SetHeight(words and math.max(1, h) or h + 4 + 22 + 4)
+		return n or 0
+	end
 
 	-- at the foot, on every tab: what the stars do
 	local hint = menu:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -1727,21 +1910,29 @@ function mod:SetupPanel(worldMap)
 		log:HookScript("OnHide", Changed)
 	end
 	menu:Hide()
-	-- (not with the controller view: B closes the map with the menu open, and the menu over the map again
-	-- each time it opened would be one more thing to close first)
-	map:HookScript("OnShow", function() if mod.db.menuOpen and not PadView() then SetOpen(true) end end)
-	map:HookScript("OnHide", function() menu:Hide() mod.SetPinMode(false) end)
-	if map:IsShown() and mod.db.menuOpen and not PadView() then SetOpen(true) end
+	map:HookScript("OnShow", function()
+		if menu.alone and menu:IsShown() then mod.MenuHome(map) end
+	end)
+	map:HookScript("OnHide", function()
+		if menu.alone and menu:IsShown() then
+			mod.MenuHome(UIParent)
+		else
+			menu:Hide()
+			mod.db.menuOpen = false
+		end
+		mod.SetPinMode(false)
+	end)
 end
 
 -- for PadView.lua: the menu open, and closed (X)
 function mod.MenuShown() return menu and menu:IsShown() or false end
 function mod.CloseMenu() if menu and menu:IsShown() then SetOpen(false) end end
 
--- the menu: FinalMap's settings, opened with the map if it isn't (/finalmap, Blizzard's settings page)
+-- the menu: FinalMap's settings, on their own if the map is closed (/finalmap, Blizzard's settings page; the
+-- controller view's is inside the map, which is opened for it)
 function mod:OpenMenu()
 	if not menu then return false end
-	if not map:IsShown() then
+	if PadView() and not map:IsShown() then
 		ToggleWorldMap()
 		C_Timer.After(0, function() if map:IsShown() then SetOpen(true) end end)
 	else

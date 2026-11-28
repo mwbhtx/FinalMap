@@ -473,6 +473,14 @@ function mod:SetupWindow(worldMap)
 			end)
 		end
 	end
+	-- The map key opens with the quest log closed, however it was left: only its own key (or a button) opens it. Again
+	-- only the CVar and our own setting, as the map closes, so Blizzard's code opens it that way
+	local function LogClosedNextTime()
+		Keep("questLogOpen", "0")
+		mod.db.maxQuestLog = false
+	end
+	map:HookScript("OnHide", LogClosedNextTime)
+	if not map:IsShown() then LogClosedNextTime() end
 	-- The map is left a UI panel of the game's, opened and closed by its own panel code. (0.7.0 to 0.7.5
 	-- marked the windowed map `editModeManuallyShown` and put it in UISpecialFrames, to keep it open beside
 	-- an NPC's window. Both are read by the game's code that closes it (HideUIPanel, CloseSpecialWindows),

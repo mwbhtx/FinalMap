@@ -44,7 +44,7 @@ local filterButton           -- Blizzard's map filter button, once found: kept u
 local buttons, rows = {}, {}
 local state = { kind = "root" }     -- root | class (cat) | results (cat, sub, label, results)
 local offset = 0
-local savedView, committed, chosen, shownPoints, hovering, chosenKey
+local committed, chosen, shownPoints, hovering, chosenKey
 
 local FLAT = "Interface\\Buttons\\WHITE8X8"
 local CLASS_TEX = "Interface\\TargetingFrame\\UI-Classes-Circles"      -- (the class icons sheet; CLASS_ICON_TCOORDS cuts them out)
@@ -301,13 +301,12 @@ end
 local function ActionTip(title, detail, left, right)
 	local t = { title }
 	if detail and detail ~= "" then t[#t + 1] = detail end
-	t[#t + 1] = "|cffffffffHover|r  preview it on the map"
 	t[#t + 1] = "|cffffffffLeft-click|r  " .. left
 	t[#t + 1] = "|cffffffffRight-click|r  " .. right
 	return t
 end
 
-local TRAIL = "keep it and draw a trail to it (click it again to clear)"
+local GOTO = "go to it on the map"
 local WAYPOINT = "set or clear a waypoint there (the game's arrow, and TomTom's); it replaces your current one"
 
 -- a waypoint at a place on a map (0..1): the game's own, followed, and TomTom's if it's there (OpenMap's TrackPoint)
@@ -344,50 +343,16 @@ local function SetWaypointAt(u, v, title)
 	SetWaypoint(mapID, x, y, title)
 end
 
-local function SaveView()
-	if _G.FinalMapAPI and FinalMapAPI.IsStitched() then
-		local u, v, zoom = FinalMapAPI.GetView()
-		savedView = u and { u, v, zoom } or nil
-	else
-		savedView = nil
-	end
-end
-
 --------------------------------------------------------------------------------
 -- The menu's lists
 --------------------------------------------------------------------------------
 
--- the view that holds every point: centred on them, as far in as lets them all show (never past the
--- fly-to zoom)
-local function FitView(points)
-	if not points or #points == 0 or not Ready() then return end
-	local u0, v0, u1, v1 = 2, 2, -1, -1
-	for _, r in ipairs(points) do
-		u0, u1 = math.min(u0, r.u), math.max(u1, r.u)
-		v0, v1 = math.min(v0, r.v), math.max(v1, r.v)
-	end
-	local hu1, hv1 = mod.ViewHalfExtents(1)
-	local needU, needV = (u1 - u0) / 2 * 1.3 + 0.012, (v1 - v0) / 2 * 1.3 + 0.012
-	local z = math.max(1, math.min(hu1 / needU, hv1 / needV, Deck.db.panZoom))
-	FinalMapAPI.ShowWorld((u0 + u1) / 2, (v0 + v1) / 2, z)
-end
-
--- not pointing at a result: every match on the map (or, if one was clicked, back to that one)
+-- not pointing at a quest any more: its area and icon no longer lit (pointing never moves the map)
 local questHoverOn             -- a quest in the list is pointed at: its area and icon are lit on the map (put out when the pointer leaves)
 local function Overview()
-	-- (the quest list: pointing at a quest only lights its area and its icon; the map isn't moved)
-	if state.kind == "quests" and not hovering and questHoverOn then
+	if not hovering and state.kind == "quests" and questHoverOn then
 		questHoverOn = false
 		if mod.QuestHoverArea then mod.QuestHoverArea(nil) end
-		return
-	end
-	if state.kind ~= "results" or not state.results or hovering then return end
-	if chosen then
-		FlyTo(chosen.u, chosen.v)
-		if Deck.Pin then Deck.Pin.Show(chosen.u, chosen.v, state.cat.icon) end
-	else
-		if Deck.Pin then Deck.Pin.Hide() end
-		FitView(shownPoints)
 	end
 end
 
@@ -427,7 +392,7 @@ local function SetState(s)
 	pageReturnView = nil
 	if Deck.Pin then Deck.Pin.Reset() end
 	chosen = nil chosenKey = nil
-	if Deck.Route then Deck.Route.Clear() end
+	if Deck.Route then Deck.Route.ClearPlanned() end
 	state = s
 	offset = 0
 	search:SetText("")
@@ -452,10 +417,11 @@ end
 local function RootList(text)
 	local list = {}
 	for _, cat in ipairs(Data.CATEGORIES) do
-		local drill = cat.trainer == "class"
+		local drill = cat.trainer ~= nil                -- (a trainer: which class, or which profession, first)
+		local choose = cat.trainer == "class" and "choose a class" or "choose a profession"
 		local entry = {
 			text = cat.label, icon = cat.icon, button = true, chevron = true,
-			tip = { cat.label, drill and "|cffffffffLeft-click|r  choose a class" or "|cffffffffLeft-click|r  list them, nearest first", drill and "" or "|cffffffffRight-click|r  add it to Quick Searches" },
+			tip = { cat.label, drill and ("|cffffffffLeft-click|r  " .. choose) or "|cffffffffLeft-click|r  list them, nearest first", drill and "" or "|cffffffffRight-click|r  add it to Quick Searches" },
 			onClick = function()
 				if drill then SetState({ kind = "class", cat = cat })
 				else OpenResults(cat, nil, cat.label) end
@@ -477,7 +443,47 @@ local function RootList(text)
 				}
 			end
 		end
+		local profs = Data.Category("profTrainer")
+		for _, p in ipairs(Data.PROFESSIONS) do
+			local label = p.name .. " trainer"
+			if label:lower():find(text, 1, true) then
+				list[#list + 1] = {
+					text = label, icon = profs.icon, button = true, chevron = true,
+					onClick = function() OpenResults(profs, p.key, label) end,
+					onRight = function() AddShortcut(label, profs.key, p.key) end,
+				}
+			end
+		end
 	end
+	return list
+end
+
+-- which profession's trainers: the professions, then the other things trainers teach
+local function ProfList(text)
+	local cat = state.cat
+	local th = Theme.Get()
+	local list = {}
+	local function Section(heading, other)
+		local first = true
+		for _, p in ipairs(Data.PROFESSIONS) do
+			if (p.other or false) == other and (text == "" or p.name:lower():find(text, 1, true)) then
+				if first then
+					first = false
+					if #list > 0 then list[#list + 1] = { text = "", dim = true } end
+					list[#list + 1] = { header = true, text = heading, color = th.header }
+				end
+				local label = p.name .. " trainer"
+				list[#list + 1] = {
+					text = p.name, icon = cat.icon, button = true, chevron = true,
+					tip = { label, "|cffffffffLeft-click|r  list them, nearest first", "|cffffffffRight-click|r  add it to Quick Searches" },
+					onClick = function() OpenResults(cat, p.key, label) end,
+					onRight = function() AddShortcut(label, cat.key, p.key) end,
+				}
+			end
+		end
+	end
+	Section("Professions", false)
+	Section("Other trainers", true)
 	return list
 end
 
@@ -521,23 +527,28 @@ end
 -- is in All too: it would be drawn twice).
 local HEADER_COLOR = { 1, 0.82, 0.2 }
 
--- A left-click that tracks: it flies to the place, marks it and (with `trail`) draws the route to it. Clicking it
--- again does nothing new (it never takes it away: the X on the row, or the clear button, does).
-local function GoOrClear(key, u, v, icon, coords, trail, fly, label)
-	if fly then fly()
-	else
-		FlyTo(u, v)
-		if Deck.Pin then Deck.Pin.Show(u, v, icon, coords) end
+-- A left-click: the map flies to the place, and a straight line runs from you to it on both maps. The same one
+-- clicked again takes it off
+local function GoOrClear(key, u, v, icon, coords, fly, name)
+	if Deck.Route.straight and Deck.Route.owner == key then
+		Deck.Route.Clear()
+		if Deck.Pin then Deck.Pin.Hide() end
+		chosen, chosenKey = nil, nil
+		UpdateClear()
+		return false
 	end
-	if trail and Deck.Route then Deck.Route.To(u, v, key, label)
-	elseif Deck.Route and Deck.Route.Active() then Deck.Route.Clear() end
+	if fly then fly() else FlyTo(u, v) end
+	if Deck.Pin then Deck.Pin.Hide() end              -- (the line marks its own end)
+	Deck.Route.Line(u, v, key, name, icon, coords)
 	chosenKey = key
 	chosen = { u = u, v = v }
+	UpdateClear()
 	return true
 end
 
 -- whether the row for `key` is the one being tracked now
 local function IsTracked(key)
+	if key and Deck.Route and Deck.Route.straight and Deck.Route.owner == key then return true end
 	if not key or chosenKey ~= key then return false end
 	return (Deck.Route and Deck.Route.Active() and Deck.Route.owner == key) or (Deck.Pin and Deck.Pin.Active()) or false
 end
@@ -568,17 +579,13 @@ local function ResultList(text)
 		local e = {
 			key = key, onStop = StopTracking,
 			text = r.name .. "  |cff8c8c8c" .. r.zone .. "|r", right = r.distText or "", icon = state.cat.icon,
-			onEnter = function()
-				FlyTo(r.u, r.v)
-				if Deck.Pin then Deck.Pin.Show(r.u, r.v, state.cat.icon) end
-			end,
 			onClick = function()
-				GoOrClear(key, r.u, r.v, state.cat.icon, nil, true, nil, r.name)
+				GoOrClear(key, r.u, r.v, state.cat.icon, nil, nil, r.name)
 				committed = true
 				if not sectionMode then menu:Hide() else Refresh() end
 			end,
 		}
-		e.tip = ActionTip(r.name, ((r.sub and r.sub ~= "") and (r.sub .. " - ") or "") .. r.zone .. (r.distText and ("  " .. r.distText) or ""), TRAIL, WAYPOINT)
+		e.tip = ActionTip(r.name, ((r.sub and r.sub ~= "") and (r.sub .. " - ") or "") .. r.zone .. (r.distText and ("  " .. r.distText) or ""), GOTO, WAYPOINT)
 		e.onRight = function() SetWaypoint(r.mapID, r.x, r.y, r.name) end
 		if withPoint then e.r = r end
 		return e
@@ -611,22 +618,7 @@ local function LiveUnit(m)
 end
 
 -- follow a person: the trail to them (and the marker on them), as they move
-local function Follow(m, coords, owner)
-	local lu, lv, at
-	Deck.Route.Track(function()
-		local now = GetTime()
-		if not at or now - at > 0.5 then
-			at = now
-			local u, v = Data.UnitWorld(m.unit)
-			if u then
-				lu, lv = u, v
-			end
-		end
-		return lu, lv
-	end, owner, m.name)
-end
-
--- the friends online (Map/Friends.lua): one who shares where they are with FinalMap can be followed; for the rest,
+-- the friends online (Map/Friends.lua): one who shares where they are with FinalMap can be gone to; for the rest,
 -- their zone is shown
 local function FriendRows(list, text)
 	local th = Theme.Get()
@@ -649,39 +641,17 @@ local function FriendRows(list, text)
 		if f.sharing and u then
 			local yards = Data.DistanceTo(u, v)
 			entry.right = yards and Data.FormatYards(yards) or ""
-			entry.tip = ActionTip(f.name, f.zone, "follow them with a trail (click again to stop)", WAYPOINT)
+			entry.tip = ActionTip(f.name, f.zone, GOTO, WAYPOINT)
 			entry.onRight = function() SetWaypointAt(u, v, f.name) end
-			entry.onEnter = function()
+			entry.onClick = function()
 				local nu, nv = f.place()                      -- (where they are now, not when the list was made)
 				FlyTo(nu or u, nv or v)
-			end
-			entry.onClick = function()
-				local key = "f:" .. f.full
-				if Deck.Route and Deck.Route.Active() and Deck.Route.owner == key then
-					Deck.Route.Clear()
-					if Deck.Pin then Deck.Pin.Hide() end
-				else
-					local nu, nv = f.place()
-					FlyTo(nu or u, nv or v)
-					local at, lu, lv = nil, u, v
-					Deck.Route.Track(function()
-						local now = GetTime()
-						if not at or now - at > 0.5 then
-							at = now
-							local nu, nv = f.place()
-							if nu then
-								lu, lv = nu, nv
-							end
-						end
-						return lu, lv
-					end, key, f.name)
-				end
+				if Deck.Pin then Deck.Pin.Show(nu or u, nv or v, false) end
 				committed = true
 				if not sectionMode then menu:Hide() end
 			end
 		elseif f.zu then
-			entry.tip = { f.name or "?", "|cffffffffHover or click|r  show their zone on the map", "They don't share where they are. Friends using FinalMap can (its menu: Share where you are)." }
-			entry.onEnter = function() FlyTo(f.zu, f.zv) end
+			entry.tip = { f.name or "?", "|cffffffffLeft-click|r  show their zone on the map", "They don't share where they are. Friends using FinalMap can (its menu: Share where you are)." }
 			entry.onClick = function() FlyTo(f.zu, f.zv) committed = true end
 			entry.right = f.level and ("L" .. f.level) or ""
 		else
@@ -717,20 +687,12 @@ local function GroupList(text)
 			elseif m.u then
 				entry.text = m.name .. "  |cff8c8c8c" .. (m.zone or "") .. "|r"
 				entry.right = m.distText or ""
-				entry.tip = ActionTip(m.name, m.zone, "follow them with a trail (click again to stop)", WAYPOINT)
+				entry.tip = ActionTip(m.name, m.zone, GOTO, WAYPOINT)
 				entry.onRight = function() SetWaypointAt(m.u, m.v, m.name) end
-				entry.onEnter = function()
-					FlyTo(LiveUnit(m))
-				end
 				entry.onClick = function()
-					local key = "u:" .. m.unit
-					if Deck.Route and Deck.Route.Active() and Deck.Route.owner == key then
-						Deck.Route.Clear()
-						if Deck.Pin then Deck.Pin.Hide() end
-					else
-						FlyTo(LiveUnit(m))
-						Follow(m, coords, key)
-					end
+					local u, v = LiveUnit(m)
+					FlyTo(u, v)
+					if u and Deck.Pin then Deck.Pin.Show(u, v, false) end
 					committed = true
 					if not sectionMode then menu:Hide() end
 				end
@@ -1054,6 +1016,102 @@ local function FlyToPlace(p)
 	if Deck.Pin then Deck.Pin.Show((p[1] + p[3]) / 2, (p[2] + p[4]) / 2, PLACE_ICON) end
 end
 
+-- an item's row: its icon and name, the game's own tooltip on pointing at it; a click lists where to get it
+local function ItemRow(id, name)
+	local quality = C_Item and C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(id)
+	local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+	return {
+		text = name, item = id, chevron = true, color = c and { c.r, c.g, c.b },
+		icon = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)) or "Interface\\Icons\\INV_Misc_QuestionMark",
+		tip = { "|cffffffffLeft-click|r  where to get it" },
+		onClick = function()
+			SetState({ kind = "item", item = id, label = name, from = state, fromText = search:GetText() })
+		end,
+	}
+end
+
+-- where to get an item: vendors, what drops it, what holds it, quests; its recipe, or what its recipe makes
+local function ItemList(text)
+	local Items = Deck.Items
+	local th = Theme.Get()
+	if not state.sources then
+		-- (places are only known with the people indexed: QuestieDB's own reads, once)
+		state.sources = Items.Sources(state.item)
+	end
+	local s = state.sources
+	if not s then return { { text = "QuestieDB isn't available.", dim = true } } end
+	local list = {}
+	local function Heading(heading)
+		if #list > 0 then list[#list + 1] = { text = "", dim = true } end
+		list[#list + 1] = { header = true, text = heading, color = th.header }
+	end
+	local function Matches(hay) return text == "" or hay:lower():find(text, 1, true) ~= nil end
+
+	-- (the item itself, to point at for its tooltip)
+	local self = ItemRow(state.item, state.label)
+	self.chevron, self.onClick, self.tip = nil, nil, nil
+	list[#list + 1] = self
+
+	local function ItemSection(heading, ids)
+		local first = true
+		for _, id in ipairs(ids) do
+			local name = Items.Name(id)
+			if Matches(name) then
+				if first then first = false Heading(heading) end
+				list[#list + 1] = ItemRow(id, name)
+			end
+		end
+	end
+	ItemSection("Recipe", s.recipes)
+	ItemSection("Makes", s.makes and { s.makes } or {})
+
+	local function PlaceSection(heading, places, icon)
+		local first = true
+		for _, r in ipairs(places) do
+			local sub = (r.level and ("level " .. r.level)) or ((r.sub and r.sub ~= "") and r.sub) or nil
+			if Matches(r.name .. " " .. (r.sub or "") .. " " .. r.zone) then
+				if first then first = false Heading(heading) end
+				local key = "r" .. ("%.5f,%.5f"):format(r.u, r.v)
+				list[#list + 1] = {
+					key = key, onStop = StopTracking, icon = icon,
+					text = r.name .. "  |cff8c8c8c" .. (r.level and ("(" .. r.level .. ") ") or "") .. r.zone .. "|r",
+					right = r.distText or "",
+					tip = ActionTip(r.name, (sub and (sub .. " - ") or "") .. r.zone .. (r.distText and ("  " .. r.distText) or ""), GOTO, WAYPOINT),
+					onRight = function() SetWaypoint(r.mapID, r.x, r.y, r.name) end,
+					onClick = function()
+						GoOrClear(key, r.u, r.v, icon, nil, nil, r.name)
+						committed = true
+						if not sectionMode then menu:Hide() else Refresh() end
+					end,
+				}
+			end
+		end
+	end
+	PlaceSection("Sold by", s.vendors, "Interface\\GossipFrame\\VendorGossipIcon")
+	PlaceSection("Dropped by", s.drops, "Interface\\GossipFrame\\BattleMasterGossipIcon")
+	PlaceSection("Found in", s.objects, "Interface\\Icons\\INV_Box_01")
+	ItemSection("Inside", s.inside)
+
+	local first = true
+	for _, name in ipairs(s.quests) do
+		if Matches(name) then
+			if first then first = false Heading("Quest reward") end
+			list[#list + 1] = { text = name, icon = QUEST_ICON, info = true }
+		end
+	end
+
+	if #list == 1 then
+		list[#list + 1] = { text = text == "" and "No vendor, drop or quest known for it." or "Nothing found.", dim = true }
+		if text == "" then list[#list + 1] = { text = "A trainer may teach it.", dim = true } end
+	end
+	return list
+end
+
+-- the kinds of result a mixed search can be narrowed to, in the order their buttons show
+local FILTERS = { { "all", "All" }, { "services", "Services" }, { "places", "Places" }, { "npcs", "NPCs" },
+	{ "quests", "Quests" }, { "items", "Items" } }
+local GROUP_OF = { category = "services", class = "services", place = "places", npc = "npcs", member = "npcs", quest = "quests" }
+
 local function SearchList(text)
 	local Sr = Deck.Search
 	local th = Theme.Get()
@@ -1061,7 +1119,11 @@ local function SearchList(text)
 	if not Sr.NamesReady() then
 		Sr.EnsureNames(function() if state.kind == "root" and menu and menu:IsShown() then Refresh() end end)
 	end
-	local entries = {}
+	local Items = Deck.Items
+	if Items and not Items.Ready() then
+		Items.EnsureNames(function() if state.kind == "root" and menu and menu:IsShown() then Refresh() end end)
+	end
+	local entries, items = {}, {}
 	local looked = 0
 	for _, r in ipairs(Sr.Run(text)) do
 		local e
@@ -1079,13 +1141,11 @@ local function SearchList(text)
 		elseif r.kind == "place" then
 			local p = r.place
 			e = { key = "p:" .. r.name, onStop = StopTracking, text = r.name, icon = PLACE_ICON, right = r.label,
-				onEnter = function() FlyToPlace(p) end,
-				tip = ActionTip(r.name, r.label, "fly there, mark it and draw a route to it", WAYPOINT),
+				tip = ActionTip(r.name, r.label, GOTO, WAYPOINT),
 				onRight = function() SetWaypointAt((p[1] + p[3]) / 2, (p[2] + p[4]) / 2, r.name) end,
 				onClick = function()
 					local pu, pv = (p[1] + p[3]) / 2, (p[2] + p[4]) / 2
-					local walkable = p.kind ~= ns.L["Continent"]
-					GoOrClear("p:" .. r.name, pu, pv, PLACE_ICON, nil, walkable, function() FlyToPlace(p) end, r.name)
+					GoOrClear("p:" .. r.name, pu, pv, PLACE_ICON, nil, function() FlyToPlace(p) end, r.name)
 					committed = true
 					if not sectionMode then menu:Hide() else Refresh() end
 				end }
@@ -1097,20 +1157,12 @@ local function SearchList(text)
 			local coords = CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[m.class]
 			e = { text = m.name .. "  |cff8c8c8c" .. (m.zone or "") .. "|r", icon = CLASS_TEX, iconCoords = coords,
 				color = c and { c, g, b }, right = m.distText or "",
-				tip = ActionTip(m.name, m.zone, "follow them with a trail (click again to stop)", WAYPOINT),
+				tip = ActionTip(m.name, m.zone, GOTO, WAYPOINT),
 				onRight = function() SetWaypointAt(m.u, m.v, m.name) end,
-				onEnter = function()
-					FlyTo(LiveUnit(m))
-				end,
 				onClick = function()
-					local key = "u:" .. m.unit
-					if Deck.Route and Deck.Route.Active() and Deck.Route.owner == key then
-						Deck.Route.Clear()
-						if Deck.Pin then Deck.Pin.Hide() end
-					else
-						FlyTo(LiveUnit(m))
-						Follow(m, coords, key)
-					end
+					local u, v = LiveUnit(m)
+					FlyTo(u, v)
+					if u and Deck.Pin then Deck.Pin.Show(u, v, false) end
 					committed = true
 					if not sectionMode then menu:Hide() end
 				end }
@@ -1125,26 +1177,64 @@ local function SearchList(text)
 				local sub = place.sub and place.sub ~= "" and (place.sub .. " - ") or ""
 				e = { key = "n" .. ("%.5f,%.5f"):format(place.u, place.v), onStop = StopTracking,
 					text = place.name .. "  |cff8c8c8c" .. sub .. place.zone .. "|r", icon = NPC_ICON, right = place.distText or "",
-					tip = ActionTip(place.name, sub .. place.zone, TRAIL, WAYPOINT),
+					tip = ActionTip(place.name, sub .. place.zone, GOTO, WAYPOINT),
 					onRight = function() SetWaypoint(place.mapID, place.x, place.y, place.name) end,
-					onEnter = function()
-						FlyTo(place.u, place.v)
-						if Deck.Pin then Deck.Pin.Show(place.u, place.v, NPC_ICON) end
-					end,
 					onClick = function()
-						GoOrClear("n" .. ("%.5f,%.5f"):format(place.u, place.v), place.u, place.v, NPC_ICON, nil, true, nil, place.name)
+						GoOrClear("n" .. ("%.5f,%.5f"):format(place.u, place.v), place.u, place.v, NPC_ICON, nil, nil, place.name)
 						committed = true
 						if not sectionMode then menu:Hide() else Refresh() end
 					end }
 			end
 		end
-		if e then entries[#entries + 1] = e end
+		if r.kind == "item" then items[#items + 1] = ItemRow(r.id, r.name) end
+		if e then
+			e.group_of = GROUP_OF[r.kind]
+			entries[#entries + 1] = e
+		end
 	end
-	list[1] = { header = true, text = "Search Results  (" .. #entries .. ")", color = th.header }
-	for _, e in ipairs(entries) do list[#list + 1] = e end
-	if Sr.NamesBuilding() then
-		list[#list + 1] = { text = "Looking through people and places... (the first time only)", dim = true }
-	elseif #entries == 0 then
+
+	-- more than one kind matched: buttons to see only one of them (kept while typing, and on coming Back)
+	local has, kinds = { items = #items > 0 or nil }, #items > 0 and 1 or 0
+	for _, e in ipairs(entries) do
+		if not has[e.group_of] then has[e.group_of] = true kinds = kinds + 1 end
+	end
+	local only = state.filter
+	if only and not has[only] then only = nil end        -- (nothing of that kind for what's typed now: everything)
+	if kinds > 1 then
+		local chips = {}
+		for _, f in ipairs(FILTERS) do
+			local key = f[1]
+			if key == "all" or has[key] then
+				chips[#chips + 1] = { text = f[2], on = (only or "all") == key, onClick = function()
+					state.filter = key ~= "all" and key or nil
+					offset = 0
+					Refresh()
+				end }
+			end
+		end
+		list[#list + 1] = { chips = chips, info = true, text = "" }
+	end
+	if only then
+		if only ~= "items" then items = {} end
+		local kept = {}
+		for _, e in ipairs(entries) do
+			if e.group_of == only then kept[#kept + 1] = e end
+		end
+		entries = kept
+	end
+
+	if #entries > 0 or #items == 0 then
+		list[#list + 1] = { header = true, text = "Search Results  (" .. #entries .. ")", color = th.header }
+		for _, e in ipairs(entries) do list[#list + 1] = e end
+	end
+	if #items > 0 then
+		if #entries > 0 then list[#list + 1] = { text = "", dim = true } end
+		list[#list + 1] = { header = true, text = "Items  (" .. #items .. ")", color = th.header }
+		for _, e in ipairs(items) do list[#list + 1] = e end
+	end
+	if Sr.NamesBuilding() or (Items and Items.Building()) then
+		list[#list + 1] = { text = "Looking through people, places and items... (the first time only)", dim = true }
+	elseif #entries + #items == 0 then
 		list[#list + 1] = { text = "Nothing found for " .. "\"" .. (text or "") .. "\"" .. ".", dim = true }
 	end
 	return list
@@ -1178,7 +1268,11 @@ local function CurrentList()
 	if state.kind == "quest" then return {} end
 	if state.kind == "group" then return GroupList(text) end
 	if state.kind == "me" then return MeList() end
-	if state.kind == "class" then return ClassList(text) end
+	if state.kind == "item" then return ItemList(text) end
+	if state.kind == "class" then
+		if state.cat.trainer == "profession" then return ProfList(text) end
+		return ClassList(text)
+	end
 	if state.kind == "results" then return ResultList(text) end
 	return RootList(text)
 end
@@ -1194,6 +1288,47 @@ local function TextWidth(kind, text)
 	w = fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth() or 0
 	cache[text] = w
 	return w
+end
+
+-- a row of filter buttons, sharing the row's width (the buttons are made as needed and kept with the row)
+local function DrawChips(row, chips, th)
+	row.chips = row.chips or {}
+	local count = chips and #chips or 0
+	local w = count > 0 and math.floor((menu:GetWidth() - PAD * 2 - 10 - (count - 1) * 3) / count) or 0
+	for i = 1, math.max(count, #row.chips) do
+		local b = row.chips[i]
+		if i <= count then
+			if not b then
+				b = CreateFrame("Button", nil, row)
+				b.bg = b:CreateTexture(nil, "BACKGROUND")
+				b.bg:SetAllPoints()
+				AddEdges(b)
+				b.hl = b:CreateTexture(nil, "HIGHLIGHT")
+				b.hl:SetAllPoints()
+				b.t = b:CreateFontString(nil, "OVERLAY", "FinalMapDeckRow")
+				b.t:SetPoint("LEFT", 1, 0)
+				b.t:SetPoint("RIGHT", -1, 0)
+				b.t:SetWordWrap(false)
+				b:SetScript("OnClick", function(self) if self.chip then self.chip.onClick() end end)
+				row.chips[i] = b
+			end
+			local chip = chips[i]
+			b.chip = chip
+			b:SetSize(w, 22)
+			b:ClearAllPoints()
+			b:SetPoint("LEFT", row, "LEFT", (i - 1) * (w + 3), 0)
+			if chip.on then b.bg:SetColorTexture(th.accent[1], th.accent[2], th.accent[3], 0.35)
+			else b.bg:SetColorTexture(th.row[1], th.row[2], th.row[3], th.row[4]) end
+			for _, e in ipairs(b.edges) do e:SetColorTexture(th.rowLine[1], th.rowLine[2], th.rowLine[3], th.rowLine[4]) end
+			b.hl:SetColorTexture(th.hover[1], th.hover[2], th.hover[3], th.hover[4])
+			b.t:SetText(chip.text)
+			if chip.on then b.t:SetTextColor(1, 0.82, 0.25) else b.t:SetTextColor(th.text[1], th.text[2], th.text[3]) end
+			b:Show()
+		else
+			b.chip = nil
+			b:Hide()
+		end
+	end
 end
 
 function Refresh()
@@ -1241,6 +1376,7 @@ function Refresh()
 		local row, d = rows[i], (i <= cap) and list[offset + i] or nil
 		if d then
 			row.data = d
+			DrawChips(row, d.chips, th)
 			row.icon:SetTexture(d.icon)
 			if d.iconCoords then row.icon:SetTexCoord(unpack(d.iconCoords)) else row.icon:SetTexCoord(0, 1, 0, 1) end
 			row.icon:SetShown(d.icon ~= nil)
@@ -1371,7 +1507,8 @@ function Refresh()
 	elseif state.kind == "me" then title:SetText("Find me")
 	elseif state.kind == "group" then title:SetText("Group & friends")
 	elseif state.kind == "root" then title:SetText(strtrim(search:GetText() or "") ~= "" and "Search Results" or "Search")
-	elseif state.kind == "class" then title:SetText("Class trainer")
+	elseif state.kind == "class" then title:SetText(state.cat.label)
+	elseif state.kind == "item" then title:SetText(state.label)
 	else
 		local n = state.results and #state.results
 		title:SetText((state.label or "") .. (n and (" (" .. n .. ")") or ""))
@@ -1381,6 +1518,12 @@ function Refresh()
 	back.bg:SetColorTexture(th.row[1], th.row[2], th.row[3], th.row[4])
 	for _, e in ipairs(back.edges) do e:SetColorTexture(th.rowLine[1], th.rowLine[2], th.rowLine[3], th.rowLine[4]) end
 	back.t:SetTextColor(1, 0.82, 0.25)   -- (gold)
+	-- (the x: the same, round. A disc of the edge's colour, the panel's over its middle, then the fill)
+	close.rim:SetVertexColor(unpack(th.rowLine))
+	close.under:SetVertexColor(unpack(th.panelSolid))
+	close.bg:SetVertexColor(unpack(th.row))
+	close.hl:SetVertexColor(unpack(th.btnHl))
+	close.x:SetVertexColor(1, 0.82, 0.25)
 	title:ClearAllPoints()
 	-- (both ends from the top of the title row: a left and right anchor alone would centre it on the whole panel)
 	if back:IsShown() then title:SetPoint("TOPLEFT", back, "TOPRIGHT", 6, 3) else title:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD + 6, -4) end
@@ -1391,10 +1534,15 @@ function Refresh()
 end
 
 function OpenResults(cat, sub, label)
+	if cat.trainer == "profession" and not sub then
+		SetState({ kind = "class", cat = cat })
+		if not menu:IsShown() then UI.OpenMenu() end
+		return
+	end
 	local mine = {}
 	if Deck.Pin then Deck.Pin.Reset() end
 	chosen = nil chosenKey = nil
-	if Deck.Route then Deck.Route.Clear() end
+	if Deck.Route then Deck.Route.ClearPlanned() end
 	state = { kind = "results", cat = cat, sub = sub, label = label, results = nil, token = mine }
 	offset = 0
 	search:SetText("")
@@ -1408,7 +1556,6 @@ function OpenResults(cat, sub, label)
 			state.results = Data.Query(cat, sub)
 		end
 		Refresh()
-		if ok and not hovering then FitView(shownPoints) end
 	end)
 end
 
@@ -1455,7 +1602,11 @@ local function BuildMenu()
 			end
 			if was and Ready() then FinalMapAPI.ShowWorld(was[1], was[2], was[3]) end
 			Refresh()
-		elseif state.kind == "results" and state.cat.trainer == "class" and state.sub then
+		elseif state.kind == "item" then
+			local from, typed = state.from, state.fromText
+			SetState(from or { kind = "root" })
+			if typed and typed ~= "" then search:SetText(typed) Refresh() end
+		elseif state.kind == "results" and state.cat.trainer and state.sub then
 			SetState({ kind = "class", cat = state.cat })
 		else
 			SetState({ kind = "root" })
@@ -1480,9 +1631,19 @@ local function BuildMenu()
 	close = CreateFrame("Button", nil, menu)
 	close:SetSize(22, 22)
 	close:SetPoint("TOPRIGHT", -(PAD + 2), -7)
-	close.t = close:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	close.t:SetPoint("CENTER")
-	close.t:SetText("x")
+	local function Disc(layer, inset)
+		local t = close:CreateTexture(nil, layer)
+		t:SetPoint("TOPLEFT", inset, -inset)
+		t:SetPoint("BOTTOMRIGHT", -inset, inset)
+		t:SetTexture((ns.Media and ns.Media.path or "") .. "Textures\\Disc.tga")      -- (a white circle, tinted)
+		return t
+	end
+	close.rim, close.under, close.bg = Disc("BACKGROUND", 0), Disc("BORDER", 1), Disc("ARTWORK", 1)
+	close.hl = Disc("HIGHLIGHT", 0)
+	close.x = close:CreateTexture(nil, "OVERLAY")      -- (Lucide's x: a picture, so it sits dead in the middle)
+	close.x:SetPoint("CENTER")
+	close.x:SetSize(18, 18)
+	close.x:SetTexture((ns.Media and ns.Media.path or "") .. "Textures\\Close.tga")
 	close:SetScript("OnClick", CloseSide)
 	-- (Blizzard theme: the game's own red close button, as its windows have)
 	local okClose, blz = pcall(CreateFrame, "Button", nil, menu, "UIPanelCloseButton")
@@ -1730,7 +1891,18 @@ end
 		row.label:SetJustifyH("LEFT")
 		row.label:SetWordWrap(false)
 		row:SetScript("OnEnter", function(self)
-			if self.data and self.data.tip then
+			if self.data and self.data.item then
+				GameTooltip:SetOwner(self, "ANCHOR_NONE")
+				PlaceTipAtCursor()
+				if GameTooltip.SetItemByID then GameTooltip:SetItemByID(self.data.item)
+				else GameTooltip:SetHyperlink("item:" .. self.data.item) end
+				if self.data.tip then
+					GameTooltip:AddLine(" ")
+					for _, line in ipairs(self.data.tip) do GameTooltip:AddLine(line, 0.7, 0.7, 0.7) end
+				end
+				GameTooltip:Show()
+				FollowTip(self)
+			elseif self.data and self.data.tip then
 				GameTooltip:SetOwner(self, "ANCHOR_NONE")
 				PlaceTipAtCursor()
 				for k, line in ipairs(self.data.tip) do
@@ -1783,7 +1955,6 @@ end
 	menu:SetScript("OnShow", function()
 		Anchor()
 		committed = false
-		SaveView()
 		UpdateTabs()
 		Refresh()
 	end)
@@ -1796,12 +1967,8 @@ end
 		if Deck.Pin then Deck.Pin.ClearAll() end
 		if chosen then committed = true end
 		hovering = false
-		-- closed without picking: back to where the map was, and no marker
+		-- closed without picking: no marker (the map stays where it is)
 		if not committed and Deck.Pin then Deck.Pin.Hide() end
-		if not committed and savedView and _G.FinalMapAPI and FinalMapAPI.IsStitched() then
-			FinalMapAPI.ShowWorld(savedView[1], savedView[2], savedView[3])
-		end
-		savedView = nil
 		UpdateTabs()
 	end)
 end
@@ -1836,6 +2003,7 @@ function UI.OpenGroup()
 	SetState({ kind = "group", members = members, inGroup = inGroup })
 	if not menu:IsShown() then menu:Show() end
 	Refresh()
+	UpdateTabs()          -- (the sidebar may have been showing another view already: no OnShow to light this one)
 end
 
 function UI.ToggleMenu()
@@ -1862,7 +2030,7 @@ local function FindMe()
 	EnsureTabs()
 	OpenSide()
 	if Deck.Pin then Deck.Pin.Reset() end
-	if Deck.Route then Deck.Route.Clear() end
+	if Deck.Route then Deck.Route.ClearPlanned() end
 	chosen, chosenKey = nil, nil
 	SetState({ kind = "me" })
 	if not menu:IsShown() then menu:Show() end
@@ -1881,7 +2049,7 @@ local function GoNearest(cat, sub, label)
 	committed = true
 	if not sectionMode and menu:IsShown() then menu:Hide() end
 	if Deck.Pin then Deck.Pin.Reset() end
-	if Deck.Route then Deck.Route.Clear() end
+	if Deck.Route then Deck.Route.ClearPlanned() end
 	if not Data.IndexReady() then Deck.Print("loading QuestieDB (a moment, the first time)...") end
 	Data.EnsureIndex(function(ok)
 		if not ok then
@@ -1940,11 +2108,26 @@ function UI.OpenFilter(anchor)
 	if not ok then Deck.Print("the map's filter menu wouldn't open: " .. tostring(err)) end
 end
 
+-- the buttons that open something of their own (not a view of the sidebar): lit while it is open
+local function FilterOpen()
+	return filterButton and filterButton.IsMenuOpen and filterButton:IsMenuOpen() and true or false
+end
+local function SettingsOpen()
+	return mod.MenuShown and mod.MenuShown() and true or false
+end
+
 -- a shortcut run from elsewhere (the settings panel)
 function UI.RunShortcut(s)
 	local cat = Data.Category(s.cat)
 	if cat then
 		if mod.CloseMenu then mod.CloseMenu() end   -- (from the settings panel: it's over the map)
+		local map = _G.WorldMapFrame
+		if map and not map:IsShown() then           -- (from the settings on their own: the list is on the map)
+			if InCombatLockdown() then return end
+			ToggleWorldMap()
+			C_Timer.After(0, function() if map:IsShown() then UI.ShowCategory(cat, s.sub, s.label) end end)
+			return
+		end
 		UI.ShowCategory(cat, s.sub, s.label)
 	end
 end
@@ -1959,6 +2142,7 @@ end
 -- the one showing: a faint wash of the accent colour in a thin outline of it, its icon at full strength; the others
 -- are dimmed and have neither
 local function PaintButton(b, on)
+	b.lit = on and true or false
 	local th = Theme.Get()
 	local a = th.accent
 	if on then
@@ -2091,18 +2275,18 @@ function UI.Layout()
 		end
 	end
 	specs[#specs + 1] = {
-		icon = "Interface\\Icons\\INV_Misc_Spyglass_03", art = "filter", tip = "Map filters", onClick = UI.OpenFilter,
+		icon = "Interface\\Icons\\INV_Misc_Spyglass_03", art = "filter", tip = "Map filters", onClick = UI.OpenFilter, isOn = FilterOpen,
 	}
 	-- FinalMap's settings: the last button
 	specs[#specs + 1] = {
-		icon = "Interface\\Icons\\INV_Misc_Gear_01", art = "settings", tip = "FinalMap settings",
+		icon = "Interface\\Icons\\INV_Misc_Gear_01", art = "settings", tip = "FinalMap settings", isOn = SettingsOpen,
 		onClick = function() if ns.OpenOptions then ns.OpenOptions() end end,
 	}
 	for i, spec in ipairs(specs) do
 		local b = buttons[i] or MakeButton()
 		buttons[i] = b
 		b.tip, b.hint, b.shortcut, b.onClick, b.onRight = spec.tip, spec.hint, spec.shortcut, spec.onClick, spec.onRight
-		b.view = spec.view
+		b.view, b.isOn = spec.view, spec.isOn
 		do   -- (painted again each time, so a new theme reaches them)
 			local th = Theme.Get()
 			b.bg:SetColorTexture(unpack(th.btn))
@@ -2304,7 +2488,8 @@ function UpdateTabs()
 	local log = FindLog()
 	-- (the one view showing is the one lit: a shortcut's own results light that shortcut, Find me lights itself)
 	local function ShortcutShowing(s)
-		return menu:IsShown() and state.kind == "results" and state.cat and state.cat.key == s.cat and state.sub == s.sub
+		if not (menu:IsShown() and state.cat and state.cat.key == s.cat) then return false end
+		return (state.kind == "results" and state.sub == s.sub) or (state.kind == "class" and s.sub == nil)
 	end
 	local anyShortcut = false
 	for _, b in ipairs(buttons) do
@@ -2319,7 +2504,8 @@ function UpdateTabs()
 	local n, max = QuestCounts()
 	for _, b in ipairs(buttons) do
 		if b.view then PaintButton(b, b.view == view)
-		elseif b.shortcut then PaintButton(b, ShortcutShowing(b.shortcut) and true or false) end
+		elseif b.shortcut then PaintButton(b, ShortcutShowing(b.shortcut) and true or false)
+		elseif b.isOn then PaintButton(b, b.isOn()) end
 		if b.view == "quests" then
 			b.tip = "Quest Log  " .. n .. "/" .. max
 			b.count:SetText("")                  -- (no number on the button: the tooltip has it)
@@ -2404,9 +2590,11 @@ local function BuildTabs(map)
 	-- the quest panel opening or closing: the list moves into it or out of it
 	local function Moved()
 		if menu:IsShown() then Anchor() Refresh() end
+		-- (only a panel that's on screen: as the map closes the panel hides with it, still counting as shown, and the
+		-- list put up then was floating over the map at its next opening)
 		if OwnQuests() and not menu:IsShown() then
 			local l = FindLog()
-			if l and l:IsShown() then UI.QuestViewOnly() end
+			if l and l:IsVisible() then UI.QuestViewOnly() end
 		end
 		UpdateTabs()
 		-- (the window's layout settles a moment after the panel opens: the list's edge is measured again then)
@@ -2710,7 +2898,7 @@ Theme.Register(function()
 	UpdateTabs()
 end)
 
--- The clear button: left of the toolbar, a red X and "Clear FinalMap Waypoints", only while there's
+-- The clear button: left of the toolbar, a red X and "Clear FinalMap Routing", only while there's
 -- something of ours on the map (UpdateClear shows and hides it).
 local function BuildClear(map)
 	local b = CreateFrame("Button", "FinalMapDeckClear", map)
@@ -2725,7 +2913,7 @@ local function BuildClear(map)
 	b.icon:SetPoint("LEFT", 9, 0)
 	b.label = b:CreateFontString(nil, "OVERLAY", "FinalMapDeckRow")
 	b.label:SetPoint("LEFT", b.icon, "RIGHT", 7, 0)
-	b.label:SetText("Clear FinalMap Waypoints")
+	b.label:SetText("Clear FinalMap Routing")
 	b.hl = b:CreateTexture(nil, "HIGHLIGHT")
 	b.hl:SetAllPoints()
 	b.hl:SetColorTexture(1, 0.3, 0.3, 0.15)
@@ -2733,7 +2921,7 @@ local function BuildClear(map)
 	b:SetScript("OnClick", function() UI.ClearAll() end)
 	b:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
-		GameTooltip:AddLine("Clear FinalMap Waypoints", 1, 0.82, 0)
+		GameTooltip:AddLine("Clear FinalMap Routing", 1, 0.82, 0)
 		if self.hint then GameTooltip:AddLine(self.hint, 0.7, 0.7, 0.7) end
 		GameTooltip:Show()
 	end)
@@ -2871,6 +3059,9 @@ function UI.Init()
 	local clearAcc = 0
 	bar:SetScript("OnUpdate", function(_, elapsed)
 		PlaceBar()
+		for _, b in ipairs(buttons) do      -- (their menus open and close without telling us)
+			if b.isOn and b.isOn() ~= b.lit then PaintButton(b, not b.lit) end
+		end
 		clearAcc = clearAcc + elapsed
 		if clearAcc > 0.3 then clearAcc = 0 UpdateClear() end
 	end)
@@ -2890,4 +3081,35 @@ function UI.Init()
 		if Deck.Route then Deck.Route.Pause() end   -- (the dots are drawn on the map; the target stays, for the arrow)
 	end)
 	map:HookScript("OnShow", function() if Deck.Route then Deck.Route.Resume() end end)
+	-- A list still counted as shown from before, with no quest panel to be in, floats over the map as it opens: closed.
+	-- Looked at again after the opening, as the game shuts its panel partway through it. (One opened on purpose along
+	-- with the map has the panel open with it)
+	local function NoStrayList()
+		local log = FindLog()
+		if menu:IsShown() and not (log and log:IsVisible()) then
+			committed = true
+			menu:Hide()
+		end
+	end
+	-- "Always open with search": the sidebar on its search at each opening. Looked at once the opening is over: the
+	-- quest panel up by then means the quest log was asked for (its key, a quest clicked in the tracker), and it's left
+	local function SearchOnOpen()
+		if not (mod.db.openSearch and map:IsShown()) or InCombatLockdown() then return end
+		if mod.PadViewOn and mod.PadViewOn() then return end
+		local log = FindLog()
+		if menu:IsShown() or (log and log:IsVisible()) then return end
+		UI.ShowSearch()
+	end
+	map:HookScript("OnShow", function()
+		if menu:IsShown() then committed = true menu:Hide() end      -- (before it's drawn: nothing has asked for one yet)
+		C_Timer.After(0, SearchOnOpen)
+		C_Timer.After(0, NoStrayList)
+		C_Timer.After(0.1, NoStrayList)
+	end)
+	-- ... and once the closing is over, whatever put one up during it: gone before the next opening, not flashed at it
+	map:HookScript("OnHide", function()
+		C_Timer.After(0, function()
+			if not map:IsShown() and menu:IsShown() then committed = true menu:Hide() end
+		end)
+	end)
 end

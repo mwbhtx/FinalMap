@@ -37,7 +37,7 @@ local function Tip(owner)
 	local tooltip = brokerTooltip and owner or GameTooltip
 	if not brokerTooltip then tooltip:SetOwner(owner, "ANCHOR_LEFT") end
 	tooltip:AddLine("|cff" .. ns.ACCENT .. "Final|rMap")
-	tooltip:AddLine(L["Click: the map and its menu"], 1, 1, 1)
+	tooltip:AddLine(L["Click: FinalMap settings"], 1, 1, 1)
 	if owner == button then tooltip:AddLine(L["Drag: move it round the minimap"], 0.6, 0.6, 0.6) end
 	if not brokerTooltip then tooltip:Show() end
 end

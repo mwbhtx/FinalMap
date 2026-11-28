@@ -148,7 +148,7 @@ function QuestPage.Create(parent, headH, hooks)
 		return b
 	end
 	MakeButton("map", "Route")
-	MakeButton("focus", "Focus in tracker")
+	MakeButton("focus", "Focus")
 	MakeButton("track", "Track")
 	MakeButton("share", "Share")
 	MakeButton("abandon", "Abandon")
@@ -185,7 +185,6 @@ function QuestPage.Create(parent, headH, hooks)
 			end
 		end
 		buttons.track.label:SetText(QL.IsTracked(q) and "Untrack" or "Track")
-		buttons.focus.label:SetText(QL.IsFocused(q) and "Focused" or "Focus in tracker")
 	end
 
 	-- the whole page, top to bottom

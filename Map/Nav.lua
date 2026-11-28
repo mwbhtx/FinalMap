@@ -674,15 +674,16 @@ end
 
 local SPINNER_TEXTURE = (ns.Media and ns.Media.path or "") .. "Textures\\GroupSpinner.tga"   -- (a ring with a fading tail: it reads as turning)
 
-local function Ring(pin)
+local function Ring(pin, size)
 	if pin.Ring then return end
+	size = size or RING_SIZE
 	pin.Ring = pin:CreateTexture(nil, "BACKGROUND")
-	pin.Ring:SetSize(RING_SIZE, RING_SIZE)
+	pin.Ring:SetSize(size, size)
 	pin.Ring:SetPoint("CENTER")
 	pin.Ring:SetTexture(RING_TEXTURE)
 	pin.Ring:SetAlpha(0.5)                       -- (the still ring, fainter; the tail turns over it, to find them by)
 	pin.Spin = pin:CreateTexture(nil, "BORDER")
-	pin.Spin:SetSize(RING_SIZE + 4, RING_SIZE + 4)
+	pin.Spin:SetSize(size + 4, size + 4)
 	pin.Spin:SetPoint("CENTER")
 	pin.Spin:SetTexture(SPINNER_TEXTURE)
 	pin.Spin:SetVertexColor(1, 0.82, 0.2, 1)
@@ -698,6 +699,7 @@ local function Ring(pin)
 	-- (an animation stops with its frame hidden: started again each time the pin is shown)
 	pin:HookScript("OnShow", function(self) if self.SpinTurn and not self.SpinTurn:IsPlaying() then self.SpinTurn:Play() end end)
 end
+mod.SpinRing = Ring                -- (Quests.lua: round the quest pointed at)
 
 
 local function ShowGroupTooltip(pin, name)

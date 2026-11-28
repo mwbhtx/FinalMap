@@ -17,6 +17,12 @@ local CONTRACT = 4          -- the QuestieDB contract this was written against (
 
 local db, zones, failed
 
+-- QuestieDB's mistakes in an NPC's record, put right as it's read
+local FIXES = {
+	-- (Anathamaas Aetherwind, Valanaar's mage trainer: titled with an unfilled placeholder, so no class's trainer)
+	[252373] = { subName = "Mage Trainer" },
+}
+
 -- the area -> uiMapID table: QuestieDB ships it as the text of a Lua table, with an override
 -- table of the same shape on top (0 there: no map for that area)
 local function Decode(text)
@@ -58,9 +64,19 @@ function Deck.QDB()
 	db = {
 		NPCPointers = ids,
 		npcFlags = lib.Enum and lib.Enum.npcFlags or {},
-		QueryNPCSingle = function(id, field) return npc.Get(id, field) end,
+		QueryNPCSingle = function(id, field)
+			local fix = FIXES[id]
+			if fix and fix[field] ~= nil then return fix[field] end
+			return npc.Get(id, field)
+		end,
 		QueryObjectSingle = object and function(id, field) return object.Get(id, field) end or nil,
 	}
+	local item, quest = lib.Item, lib.Quest
+	if item then
+		db.QueryItemSingle = function(id, field) return item.Get(id, field) end
+		db.ItemIds = function() return item.GetAllIds(true) end
+	end
+	if quest then db.QueryQuestSingle = function(id, field) return quest.Get(id, field) end end
 	zones = z
 	return db, zones
 end

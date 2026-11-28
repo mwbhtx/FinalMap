@@ -34,6 +34,27 @@ function Data.Category(key) return BY_KEY[key] end
 -- the classes a trainer can be for, in the order the menu lists them
 Data.CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
 
+-- the professions a trainer can teach (and the other things non-class trainers do), each found by words in the
+-- trainer's title ("Journeyman Blacksmith", "Mining Trainer", "Trauma Surgeon"); `other`: not a profession
+Data.PROFESSIONS = {
+	{ key = "alchemy", name = "Alchemy", words = { "alchem" } },
+	{ key = "blacksmithing", name = "Blacksmithing", words = { "blacksmith", "armorsmith", "weaponsmith", "armor crafter", "weapon crafter" } },
+	{ key = "cooking", name = "Cooking", words = { "cook", "butcher" } },
+	{ key = "enchanting", name = "Enchanting", words = { "enchant" } },
+	{ key = "engineering", name = "Engineering", words = { "engineer" } },
+	{ key = "firstaid", name = "First Aid", words = { "first aid", "physician", "medic", "surgeon" } },
+	{ key = "fishing", name = "Fishing", words = { "fish" } },
+	{ key = "herbalism", name = "Herbalism", words = { "herbal" } },
+	{ key = "leatherworking", name = "Leatherworking", words = { "leatherwork", "leathercraft" } },
+	{ key = "mining", name = "Mining", words = { "mining", "miner" } },
+	{ key = "skinning", name = "Skinning", words = { "skinn" } },
+	{ key = "tailoring", name = "Tailoring", words = { "tailor" } },
+	{ key = "riding", name = "Riding", words = { "riding", "mechanostrider pilot" }, other = true },
+	{ key = "weapons", name = "Weapon skills", words = { "weapon master" }, other = true },
+	{ key = "pet", name = "Pet", words = { "pet trainer" }, other = true },
+	{ key = "portal", name = "Portal", words = { "portal trainer" }, other = true },
+}
+
 local ENGLISH = {
 	WARRIOR = "Warrior", PALADIN = "Paladin", HUNTER = "Hunter", ROGUE = "Rogue", PRIEST = "Priest",
 	SHAMAN = "Shaman", MAGE = "Mage", WARLOCK = "Warlock", DRUID = "Druid", DEATHKNIGHT = "Death Knight",
@@ -60,6 +81,7 @@ function Data.HasQuestie() return Questie() ~= nil end
 
 local index = {}            -- npcFlags name -> { npc id, ... }
 local trainerClass = {}     -- trainer npc id -> class token (none: a profession trainer)
+local trainerProf = {}      -- ... and of those, id -> profession key (Data.PROFESSIONS)
 local ready, building = false, false
 local waiting = {}          -- callbacks to run when the index is ready
 
@@ -128,6 +150,14 @@ function Data.EnsureIndex(onDone)
 							for _, c in ipairs(classNames) do
 								if sub:find(c[1], 1, true) then trainerClass[id] = c[2] break end
 							end
+							if not trainerClass[id] then
+								for _, p in ipairs(Data.PROFESSIONS) do
+									for _, word in ipairs(p.words) do
+										if sub:find(word, 1, true) then trainerProf[id] = p.key break end
+									end
+									if trainerProf[id] then break end
+								end
+							end
 						end
 					end
 				end
@@ -139,7 +169,7 @@ function Data.EnsureIndex(onDone)
 		local ok, finished = pcall(Chunk)
 		if not ok then
 			geterrorhandler()(finished)
-			index, trainerClass = {}, {}
+			index, trainerClass, trainerProf = {}, {}, {}
 			return Finish(false)
 		end
 		if finished then return Finish(true) end
@@ -214,7 +244,7 @@ function Data.Query(cat, sub)
 			local cls = trainerClass[id]
 			keep = cls ~= nil and (sub == nil or cls == sub)
 		elseif cat.trainer == "profession" then
-			keep = trainerClass[id] == nil
+			keep = trainerClass[id] == nil and (sub == nil or trainerProf[id] == sub)
 		end
 		if keep then
 			local friendly = QDB.QueryNPCSingle(id, "friendlyToFaction") or ""
@@ -323,11 +353,8 @@ end
 -- One NPC's place (for a search by name): the spawn nearest you, as Query gives for a category
 --------------------------------------------------------------------------------
 
-function Data.NpcPlace(id)
-	local QDB, ZoneDB = Questie()
-	if not QDB or not id then return end
-	local spawns = QDB.QueryNPCSingle(id, "spawns")
-	if not spawns then return end
+-- (spawns: QuestieDB's, of an NPC or an object)
+local function Nearest(ZoneDB, spawns)
 	local pu, pv, pmap, px, py = Data.PlayerWorld()
 	local pcont, pwx, pwy = YardsPos(pmap, px, py)
 	local best
@@ -350,9 +377,6 @@ function Data.NpcPlace(id)
 		end
 	end
 	if not best then return end
-	best.id = id
-	best.name = QDB.QueryNPCSingle(id, "name") or "?"
-	best.sub = QDB.QueryNPCSingle(id, "subName")
 	best.zone = ZoneName(best.mapID)
 	if pcont then
 		local cont, wx, wy = YardsPos(best.mapID, best.x, best.y)
@@ -361,6 +385,30 @@ function Data.NpcPlace(id)
 			best.distText = Data.FormatYards(best.yards)
 		end
 	end
+	return best
+end
+
+function Data.NpcPlace(id)
+	local QDB, ZoneDB = Questie()
+	if not QDB or not id then return end
+	local spawns = QDB.QueryNPCSingle(id, "spawns")
+	local best = spawns and Nearest(ZoneDB, spawns)
+	if not best then return end
+	best.id = id
+	best.name = QDB.QueryNPCSingle(id, "name") or "?"
+	best.sub = QDB.QueryNPCSingle(id, "subName")
+	return best
+end
+
+-- ... and one object's (a chest, a vein, a herb)
+function Data.ObjectPlace(id)
+	local QDB, ZoneDB = Questie()
+	if not QDB or not id or not QDB.QueryObjectSingle then return end
+	local spawns = QDB.QueryObjectSingle(id, "spawns")
+	local best = spawns and Nearest(ZoneDB, spawns)
+	if not best then return end
+	best.id = id
+	best.name = QDB.QueryObjectSingle(id, "name") or "?"
 	return best
 end
 

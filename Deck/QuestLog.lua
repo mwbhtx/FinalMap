@@ -284,15 +284,15 @@ function QL.Place(id, complete)
 	if best then return best[1], best[2] end
 end
 
--- Where one objective of a quest is, from QuestieDB: { { u, v, name, sub }, ... } on the stitched world (nil: unknown).
+-- Where one objective of a quest is, from QuestieDB: { { map, x, y, name }, ... }, map places (nil: unknown).
 -- `o` is one of QL.Objectives(q). The creatures, objects and items the quest asks for are matched to the objective by
 -- name in its text (else by position); an item is where the creatures and objects that drop it are.
 local objectiveCache = {}
 function QL.ObjectiveSpots(q, o)
 	local lib = _G.LibQuestieDB
 	local _, zones = Deck.QDB()
-	if not (lib and lib.Quest and zones and _G.FinalMapAPI and FinalMapAPI.WorldFromMap and q.id and o) then return end
-	local key = q.id .. ":" .. (o.idx or 0)
+	if not (lib and lib.Quest and zones and q.id and o) then return end
+	local key = q.id .. ":" .. (o.idx or 0) .. (o.text or ""):gsub("%d+", "")      -- (not its count, which moves)
 	if objectiveCache[key] ~= nil then return objectiveCache[key] or nil end
 
 	local function Name(kind, id)
@@ -301,27 +301,22 @@ function QL.ObjectiveSpots(q, o)
 		local ok, n = pcall(api.name, id)
 		return ok and type(n) == "string" and n or nil
 	end
-	local function Points(list, out, label, sub)
+	local function Points(list, out, label)
 		if type(list) ~= "table" then return end
 		for areaID, coords in pairs(list) do
 			local uiMapID = zones:GetUiMapIdByAreaId(areaID)
 			if uiMapID and type(coords) == "table" then
-				local step = math.max(1, math.floor(#coords / 30))
-				for k = 1, #coords, step do
-					local c = coords[k]
-					if c and c[1] and c[1] >= 0 then
-						local u, v = FinalMapAPI.WorldFromMap(uiMapID, c[1] / 100, c[2] / 100)
-						if u then out[#out + 1] = { u = u, v = v, name = label, sub = sub } end
-					end
+				for _, c in ipairs(coords) do
+					if c and c[1] and c[1] >= 0 then out[#out + 1] = { map = uiMapID, x = c[1] / 100, y = c[2] / 100, name = label } end
 				end
 			end
 		end
 	end
-	local function Spawns(kind, ids, out, label, sub)
+	local function Spawns(kind, ids, out, label)
 		for k, id in ipairs(ids or {}) do
-			if k > 8 then break end
+			if k > 40 then break end
 			local ok, s = pcall(lib[kind].spawns, id)
-			if ok then Points(s, out, label or Name(kind, id), sub) end
+			if ok then Points(s, out, label or Name(kind, id)) end
 		end
 	end
 
@@ -330,21 +325,21 @@ function QL.ObjectiveSpots(q, o)
 	if not (ok and type(obj) == "table") then objectiveCache[key] = false return end
 	local ents = {}
 	for _, c in ipairs(obj[1] or {}) do
-		ents[#ents + 1] = { name = Name("Npc", c[1]) or c[2], get = function(out, n) Spawns("Npc", { c[1] }, out, n, o.text) end }
+		ents[#ents + 1] = { name = Name("Npc", c[1]) or c[2], get = function(out, n) Spawns("Npc", { c[1] }, out, n) end }
 	end
 	for _, c in ipairs(obj[2] or {}) do
-		ents[#ents + 1] = { name = Name("Object", c[1]) or c[2], get = function(out, n) Spawns("Object", { c[1] }, out, n, o.text) end }
+		ents[#ents + 1] = { name = Name("Object", c[1]) or c[2], get = function(out, n) Spawns("Object", { c[1] }, out, n) end }
 	end
 	for _, c in ipairs(obj[3] or {}) do
-		ents[#ents + 1] = { name = Name("Item", c[1]) or c[2], get = function(out, n)
+		ents[#ents + 1] = { name = Name("Item", c[1]) or c[2], get = function(out)
 			local okN, npcs = pcall(lib.Item.npcDrops, c[1])
-			if okN then Spawns("Npc", npcs, out, nil, n) end
+			if okN then Spawns("Npc", npcs, out) end
 			local okO, objs = pcall(lib.Item.objectDrops, c[1])
-			if okO then Spawns("Object", objs, out, nil, n) end
+			if okO then Spawns("Object", objs, out) end
 		end }
 	end
 	for _, c in ipairs(obj[5] or {}) do
-		ents[#ents + 1] = { name = Name("Npc", c[2]) or c[3], get = function(out, n) Spawns("Npc", c[1], out, n, o.text) end }
+		ents[#ents + 1] = { name = Name("Npc", c[2]) or c[3], get = function(out, n) Spawns("Npc", c[1], out, n) end }
 	end
 
 	local pick
@@ -358,7 +353,7 @@ function QL.ObjectiveSpots(q, o)
 	if pick then pick.get(out, pick.name) end
 	if #out == 0 then
 		local okT, trig = pcall(lib.Quest.triggerEnd, q.id)           -- (an area to reach)
-		if okT and type(trig) == "table" then Points(trig[2], out, trig[1], o.text) end
+		if okT and type(trig) == "table" then Points(trig[2], out, trig[1]) end
 	end
 	objectiveCache[key] = #out > 0 and out or false
 	return objectiveCache[key] or nil

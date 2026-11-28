@@ -6,6 +6,7 @@
 --   people         every NPC by name or title       (a name index, built in the background the first time)
 --   your quests    by title
 --   your group     by name
+--   items, recipes by name          (Deck/Items.lua; listed apart, after the rest)
 -- A query is words; every word has to be in a text, and a text scores by how the words sit in it: the whole text,
 -- the start of it, the start of a word, anywhere. Shorter texts rank above longer ones, and the kinds are weighted a
 -- little (what you can act on first). Run returns the list; the UI draws it (Deck/UI.lua).
@@ -136,6 +137,12 @@ function Search.Run(query)
 		local s = Score(label:lower(), words, q)
 		if s > 0 then out[#out + 1] = { kind = "class", score = s + 10, name = label, cat = trainers, token = token, icon = trainers.icon } end
 	end
+	local profs = Data.Category("profTrainer")
+	for _, p in ipairs(Data.PROFESSIONS) do
+		local label = p.name .. " trainer"
+		local s = Score(label:lower(), words, q)
+		if s > 0 then out[#out + 1] = { kind = "class", score = s + 10, name = label, cat = profs, token = p.key, icon = profs.icon } end
+	end
 
 	if mod.PlacesIndex then
 		local ok, places = pcall(mod.PlacesIndex)
@@ -182,5 +189,6 @@ function Search.Run(query)
 		return (a.name or "") < (b.name or "")
 	end)
 	for n = #out, MAX_RESULTS + 1, -1 do out[n] = nil end
+	if Deck.Items then Deck.Items.Match(words, q, Score, out) end
 	return out
 end

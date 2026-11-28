@@ -2271,6 +2271,11 @@ function mod:ResetSliders()
 			opt.set({ key }, default)
 		end
 	end
+	mod.db.questScale = mod.defaults.questScale            -- (the settings menu's own, not among Options')
+	mod.db.questMarkScale = mod.defaults.questMarkScale
+	if mod.RefreshQuests then mod:RefreshQuests() end
+	mod.db.dotScale = mod.defaults.dotScale
+	if mod.RefreshDots then mod.RefreshDots() end
 	if mod.RefreshPanel then mod:RefreshPanel() end
 	if ns.NotifyOptions then ns.NotifyOptions() end
 end

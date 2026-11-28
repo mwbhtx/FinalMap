@@ -118,6 +118,7 @@ Deck\QuestieDB.lua
 Deck\Data.lua
 Deck\QuestLog.lua
 Deck\Search.lua
+Deck\Items.lua
 Deck\Pin.lua
 Deck\Terrain.lua
 Deck\TerrainData0.lua
@@ -127,6 +128,7 @@ Deck\Planner.lua
 Deck\Route.lua
 Deck\Arrow.lua
 Deck\QuestPage.lua
+Deck\Dots.lua
 Deck\UI.lua
 
 Init.lua

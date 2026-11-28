@@ -30,6 +30,8 @@ local IN_PROGRESS = { atlas = "Quest-In-Progress-Icon-yellow", texture = "Interf
 local TURN_IN = { atlas = "UI-QuestPoi-QuestBangTurnIn", texture = "Interface\\GossipFrame\\ActiveQuestIcon" }
 local FOCUSED = { atlas = "UI-QuestPoi-QuestNumber-SuperTracked", texture = "Interface\\GossipFrame\\ActiveQuestIcon", size = 22 }
 local OFFER = { atlas = "QuestNormal", texture = "Interface\\GossipFrame\\AvailableQuestIcon", size = 22 }
+mod.defaults.questScale = 1         -- quest markers at this times their own size, on top of Icon size
+mod.defaults.questMarkScale = 1     -- the "?" or state mark inside a quest marker, at this times its own size
 local SAME = 0.002              -- world (normalized): one quest's icons this close are one
 local EVERY = 0.5               -- seconds: the quest log changes in bursts
 local READ_MS = 3               -- ms a frame spent reading the zones' quests (READ_MAPS: zones a frame, with no clock)
@@ -136,6 +138,8 @@ local function ShowAreaNow()
 	local questID, mapID = hoverQ, hoverM
 	if not questID then questID, mapID = holdQ, holdM end
 	if not questID then questID, mapID = focusQ, focusM end
+	-- (a quest with objective dots on the map has no area: Deck/Dots.lua)
+	if mod.DotsCover and mod.DotsCover(questID) then questID = nil end
 	-- (the zone the game's own map is on draws the focused quest's area itself, and the pointed-at one's by NativeHover)
 	if nativeOn or (mapID and mapID == (mod.HostMap and mod.HostMap())) then questID = nil end
 	local canvas = map and map.GetCanvas and map:GetCanvas()
@@ -180,32 +184,35 @@ local function ShowAreaNow()
 	end
 end
 
--- the quest's own icon on the map, lit while its area is shown (a gold disc behind it)
+-- the quest's own icon on the map, marked while its area is shown: the turning tail of the group's dots
+local RING_SCALE = 1.05         -- the trail's width, times the icon's: it runs just outside the badge
 local glowPin
+local LitLook                   -- (the icon's gold look, on or back to its own: set below, with the other looks)
+local function ShowRing(pin, on)
+	if not pin.Ring then return end
+	pin.Ring:Hide()                  -- (no still ring here: only the tail going round)
+	pin.Spin:SetShown(on)
+	if on and not pin.SpinTurn:IsPlaying() then pin.SpinTurn:Play() end
+end
 local function GlowPin(id)
-	if glowPin and glowPin.fmGlow then glowPin.fmGlow:Hide() end
-	glowPin = nil
-	if not id then return end
-	for _, pin in ipairs(drawn) do
-		if pin.data and pin.data.id == id then
-			if not pin.fmGlow then
-				local t = pin:CreateTexture(nil, "BACKGROUND")
-				t:SetPoint("CENTER")
-				t:SetSize(40, 40)
-				if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("WhiteCircle-RaidBlips") then
-					t:SetAtlas("WhiteCircle-RaidBlips")
-				else
-					t:SetColorTexture(1, 0.82, 0.2, 0.4)
-				end
-				t:SetVertexColor(1, 0.82, 0.2, 0.6)
-				t:SetBlendMode("ADD")
-				pin.fmGlow = t
+	local target
+	if id then
+		for _, pin in ipairs(drawn) do
+			if pin.data and pin.data.id == id then
+				target = pin.fmLead or pin        -- (merged into another's icon: that one is marked, where it is)
+				break
 			end
-			pin.fmGlow:Show()
-			glowPin = pin
-			return
 		end
 	end
+	if glowPin and glowPin ~= target then
+		ShowRing(glowPin, false)
+		if LitLook then LitLook(glowPin, false) end
+	end
+	glowPin = target
+	if not target then return end
+	if mod.SpinRing then mod.SpinRing(target, target:GetWidth() * RING_SCALE - 4) end
+	if not (target.Spin and target.Spin:IsShown() and target.SpinTurn:IsPlaying()) then ShowRing(target, true) end
+	if LitLook then LitLook(target, true) end
 end
 
 -- Pointing at a quest as the game's own map does: its own pin for the quest (made see-through here, but still there) is
@@ -233,12 +240,44 @@ local function NativeHover(id)
 	return true
 end
 
+-- The game's own area on the zone its map is on (its QuestBlobPin: the focused quest's, or the one pointed at):
+-- unseen while the quest it would be for has objective dots (Deck/Dots.lua)
+local blobHidden = setmetatable({}, { __mode = "k" })
+local function HideStockAreas()
+	if not (map and map.EnumeratePinsByTemplate) then return end
+	local id = hoverQ or holdQ
+	if not id and C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID then id = C_SuperTrack.GetSuperTrackedQuestID() end
+	if id == 0 then id = nil end
+	local hide = mod.db.dotsMap and mod.IsStitched() and (not id or (mod.DotsCover and mod.DotsCover(id))) and true or false
+	pcall(function()
+		for pin in map:EnumeratePinsByTemplate("QuestBlobPinTemplate") do
+			if hide then
+				blobHidden[pin] = true
+				pin:SetAlpha(0)
+			elseif blobHidden[pin] then
+				blobHidden[pin] = nil
+				pin:SetAlpha(1)
+			end
+		end
+	end)
+end
+
 local function HoverArea(id, mapID)
 	hoverQ, hoverM = id, id and mapID or nil
 	local lit = hoverQ or holdQ                    -- (pointing at nothing: the quest whose page is open stays lit)
 	GlowPin(lit)
-	nativeOn = NativeHover(lit) and true or false
+	if mod.DotsHighlight then mod.DotsHighlight(lit) end
+	local covered = mod.DotsCover and mod.DotsCover(lit)
+	nativeOn = NativeHover(not covered and lit or nil) and true or false
 	ShowAreaNow()
+	if not InCombatLockdown() then HideStockAreas() end
+end
+
+-- the dots changed: which quests have an area follows
+function mod.RefreshQuestAreas()
+	if not (map and map:IsShown()) then return end
+	ShowAreaNow()
+	if not InCombatLockdown() then HideStockAreas() end
 end
 
 -- a quest kept lit (its area shaded, its icon glowing) while its page is open, whatever else is pointed at; nil: let go
@@ -292,7 +331,16 @@ local function Enter(pin)
 			if text and not finished then GameTooltip:AddLine((_G.QUEST_DASH or "- ") .. text, 1, 1, 1, true) end
 		end
 	end
-	GameTooltip:AddLine((PadView() or (map and map.IsMaximized and map:IsMaximized())) and L["Click: track this quest and zoom to it"]
+	if pin.fmOthers then
+		GameTooltip:AddLine(" ")
+		for _, other in ipairs(pin.fmOthers) do
+			local name = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(other.id) or "?"
+			if decorate then name = decorate(other.id, name) end
+			GameTooltip:AddLine("+ " .. name .. (other.complete and ("  |cff80f070" .. L["Completed"] .. "|r") or ""), 1, 0.82, 0)
+		end
+	end
+	GameTooltip:AddLine(pin.fmOthers and L["Click: zoom in until they're apart"]
+		or (PadView() or (map and map.IsMaximized and map:IsMaximized())) and L["Click: track this quest and zoom to it"]
 		or L["Click: track this quest, zoom to it and show it in the quest log"], 0.6, 0.6, 0.6)
 	GameTooltip:Show()
 	-- (the controller view: the quest's area, as Blizzard's map shows it for its own icons: PadView.lua)
@@ -321,6 +369,10 @@ local function Style(pin, on)
 	S.Look(pin.Icon, look)
 	S.Look(pin.Highlight, look)
 	if on and focusTint then pin.Icon:SetVertexColor(1, 0.82, 0) else pin.Icon:SetVertexColor(1, 1, 1) end
+end
+
+LitLook = function(pin, on)
+	Style(pin, on or pin == focusedPin)
 end
 
 local function Focus()
@@ -362,9 +414,48 @@ end
 -- details call takes the map out of full screen into the windowed map with its log. Never in combat:
 -- opening the log lays the window out again
 local ZOOM_TO = 6
+local OVERLAP = 0.7             -- two icons nearer than this share of an icon's width are one (Merge, below)
+
+-- an icon standing for several quests: in until they're all apart, centred among them. false when no further in
+-- would part any (they're at one spot, or the view is as far in as it goes): the click is then an ordinary one
+local function ZoomApart(pin)
+	local _, _, zoom = mod.ViewNow()
+	local x, y = pin:GetCenter()
+	if not (zoom and x) then return false end
+	local group = { pin }
+	for _, other in ipairs(drawn) do
+		if other.fmLead == pin and other.data and other.data.id ~= pin.data.id then group[#group + 1] = other end
+	end
+	local factor = 1                -- how much further in parts the nearest two that can be parted
+	local u0, v0, u1, v1 = pin.u, pin.v, pin.u, pin.v
+	for i, a in ipairs(group) do
+		u0, v0, u1, v1 = math.min(u0, a.u), math.min(v0, a.v), math.max(u1, a.u), math.max(v1, a.v)
+		local ax, ay = a:GetCenter()
+		for j = i + 1, #group do
+			local b = group[j]
+			local bx, by = b:GetCenter()
+			if ax and bx and a.data.id ~= b.data.id then
+				local scale = a:GetEffectiveScale()
+				local apart = math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2) * scale
+				if apart > 0.5 then factor = math.max(factor, a:GetWidth() * scale * OVERLAP / apart) end
+			end
+		end
+	end
+	local target = math.min(zoom * factor * 1.2, mod.db.maxZoom)
+	-- (never so far in that one of them is off the view: the ones still together are parted by another click)
+	local hu, hv = mod.ViewHalfExtents(1)
+	if u1 > u0 then target = math.min(target, hu * 0.8 / ((u1 - u0) / 2)) end
+	if v1 > v0 then target = math.min(target, hv * 0.8 / ((v1 - v0) / 2)) end
+	if factor <= 1 or target <= zoom * 1.05 then return false end
+	mod.Glide((u0 + u1) / 2, (v0 + v1) / 2, target)
+	GameTooltip_Hide()
+	return true
+end
+
 local function Click(pin)
 	local q = pin.data
 	if not q then return end
+	if pin.fmOthers and ZoomApart(pin) then return end
 	if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
 		if C_QuestLog.AddQuestWatch and not (C_QuestLog.GetQuestWatchType and C_QuestLog.GetQuestWatchType(q.id)) then
 			pcall(C_QuestLog.AddQuestWatch, q.id)
@@ -389,13 +480,88 @@ local function Click(pin)
 	if log:IsShown() then details(q.id) end
 end
 
+--------------------------------------------------------------------------------
+-- Icons that would cover one another are merged: one stays, with how many quests are there, its tooltip naming the
+-- others; they're apart again once the view is far enough in. Worked out from where the icons are on screen
+--------------------------------------------------------------------------------
+local function Unmerge()
+	for _, pin in ipairs(drawn) do
+		if pin.fmMerged then pin:SetAlpha(1) pin:EnableMouse(true) pin.fmMerged = nil end
+		pin.fmOthers, pin.fmLead = nil, nil
+		if pin.fmCount then pin.fmCount:Hide() end
+	end
+end
+
+-- which of them stays: the focused one, then one to turn in. (Never by what is pointed at: the icon stays put)
+local function Rank(pin)
+	if pin == focusedPin then return 2 end
+	return pin.data and pin.data.complete and 1 or 0
+end
+
+local function Merge()
+	local order = {}
+	for _, pin in ipairs(drawn) do
+		local x, y = pin:GetCenter()
+		if x and pin.data then
+			local scale = pin:GetEffectiveScale()
+			order[#order + 1] = { pin = pin, x = x * scale, y = y * scale, size = pin:GetWidth() * scale, rank = Rank(pin) }
+		end
+	end
+	table.sort(order, function(a, b)
+		if a.rank ~= b.rank then return a.rank > b.rank end
+		return a.pin.data.id < b.pin.data.id           -- (the same one stays from one look to the next)
+	end)
+	local leaders = {}
+	for _, o in ipairs(order) do
+		local into
+		for _, l in ipairs(leaders) do
+			local dx, dy, near = o.x - l.x, o.y - l.y, o.size * OVERLAP
+			if dx * dx + dy * dy < near * near then into = l break end
+		end
+		if into then
+			local id = o.pin.data.id
+			if id ~= into.pin.data.id and not into.ids[id] then
+				into.ids[id] = true
+				into.others[#into.others + 1] = o.pin.data
+			end
+		else
+			o.ids, o.others = {}, {}
+			leaders[#leaders + 1] = o
+		end
+		local pin, merged = o.pin, into ~= nil
+		pin.fmLead = into and into.pin or nil
+		if merged ~= (pin.fmMerged == true) then
+			pin.fmMerged = merged or nil
+			pin:SetAlpha(merged and 0 or 1)
+			pin:EnableMouse(not merged)
+		end
+		if merged then
+			pin.fmOthers = nil
+			if pin.fmCount then pin.fmCount:Hide() end
+		end
+	end
+	for _, l in ipairs(leaders) do
+		local pin, n = l.pin, #l.others
+		pin.fmOthers = n > 0 and l.others or nil
+		if n > 0 and not pin.fmCount then
+			pin.fmCount = pin:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+			pin.fmCount:SetPoint("CENTER", pin, "TOPRIGHT", -2, -2)
+		end
+		if pin.fmCount then
+			pin.fmCount:SetText(n + 1)
+			pin.fmCount:SetShown(n > 0)
+		end
+	end
+	GlowPin(hoverQ or holdQ)                 -- (which icon stands for it can change as the view does)
+end
+
 -- the state mark over a pin's badge (made once: pins are pooled, and this set's are only ever quests)
 local function Mark(pin, complete)
 	if not pin.questMark then
 		pin.questMark = pin:CreateTexture(nil, "OVERLAY")
 		pin.questMark:SetPoint("CENTER")
 	end
-	local m, size = pin.questMark, BADGE.size * 0.6
+	local m, size = pin.questMark, BADGE.size * 0.6 * (mod.db.questMarkScale or 1)
 	m:SetSize(size, size)
 	S.Look(m, complete and TURN_IN or IN_PROGRESS)
 	m:Show()
@@ -427,8 +593,9 @@ end
 -- GetQuestsOnMap: dozens of them), and it all landed in one frame half a second after every opening of
 -- the map, again after each burst of quest log updates while it was open (and once more after it
 -- closed, if one was still waiting). So: the zones are read a few a frame (READ_MS), and the icons are
--- put up together once every zone is in, those on the map staying until then; and nothing is read
--- while the map is closed (it's read as it next opens). /finalmap status says what the last reading cost.
+-- put up together once every zone is in, those on the map staying until then. The map closed, they're
+-- still read as the log changes, and kept: put up the moment it next opens, not a second or so after
+-- (ReadClosed). /finalmap status says what the last reading cost.
 
 -- one zone's quests into the reading `r`
 local function ReadMap(r, mapID)
@@ -457,12 +624,16 @@ local function Draw(r)
 		S.SetPinSetOn(offerSet, false)
 	end
 	if focusedPin then Style(focusedPin, false) focusedPin = nil end   -- (its tint: AddPin keeps it)
+	Unmerge()
 	S.ClearPinSet(set)
 	wipe(drawn)
+	set.scale = mod.db.questScale or 1
+	if offerSet then offerSet.scale = set.scale end
 	for _, f in ipairs(r.found) do
 		local pin = S.AddPin(set, f[1], f[2], BADGE, { id = f[3], complete = f[4], map = f[5] })
 		Mark(pin, f[4])
-		if pin.fmGlow then pin.fmGlow:Hide() end            -- (pooled pins: a light left from another quest goes out)
+		ShowRing(pin, false)                          -- (pooled pins: a ring left from another quest goes out)
+		pin.Highlight:Hide()                          -- (the ring marks the one pointed at: no brightening too)
 		pin:SetScript("OnEnter", Enter)
 		pin:SetScript("OnLeave", Leave)
 		pin.OnClick = Click
@@ -470,6 +641,7 @@ local function Draw(r)
 	end
 	Focus()
 	HideStockPins()
+	Merge()
 	if holdQ then
 		for _, pin in ipairs(drawn) do
 			if pin.data and pin.data.id == holdQ then holdM = pin.data.map break end
@@ -477,9 +649,13 @@ local function Draw(r)
 	end
 	HoverArea(hoverQ, hoverM)                      -- (the glow of a pin from before is gone with it: lit again)
 	if r.pad then Offers(r.ids) end
+	if mod.SyncDots then mod.SyncDots() end        -- (the map's built by now: Deck/Dots.lua)
 end
 
 local Soon
+local ready                     -- a reading made with the map closed, put up as it opens
+local stale = false             -- ... or one still wanted
+local closedWaiting = false
 local reader = CreateFrame("Frame")
 reader:Hide()
 reader:SetScript("OnUpdate", function(self)
@@ -508,6 +684,7 @@ reader:SetScript("OnUpdate", function(self)
 	reading = nil
 	self:Hide()
 	lastRead = { zones = #list, ms = r.ms, frames = r.frames, worst = r.worst }
+	if r.closed and not map:IsShown() then ready, stale = r, false return end
 	Draw(r)
 	if dirty then Soon() end                        -- (the quest log changed while it was read: once more)
 end)
@@ -542,8 +719,24 @@ function mod.QuestsStatus()
 		lastRead.zones, lastRead.ms, lastRead.frames, lastRead.worst, reading and "; reading again now" or "")
 end
 
+-- the map closed: the same reading, kept for its opening. Only for FinalMap's own icons on every zone (the
+-- others depend on the map Blizzard's is on, known once it's open)
+local function ClosedReads()
+	return S.IsBuilt() and mod.db.allQuests ~= false and Own() and not PadView() and C_QuestLog.GetQuestsOnMap ~= nil
+		and not (GetCVarBool and not GetCVarBool("questPOI"))
+end
+
+-- what was read with the map closed, put up (the map open)
+local function Put()
+	local r = ready
+	if not (r and map and map:IsShown()) then return end
+	ready = nil
+	if set and ClosedReads() then Draw(r) end
+end
+
 function mod:RefreshQuests()
-	dirty = false
+	Put()                                           -- (first: the opening's own refresh can come before Opened)
+	dirty, stale = false, false
 	reading = nil                                   -- (one under way was for how things were)
 	reader:Hide()
 	if not set and S.IsBuilt() then set = S.PinSet("quests", 1, 5) end   -- (built as the map first opens)
@@ -561,6 +754,7 @@ function mod:RefreshQuests()
 			S.SetPinSetOn(offerSet, false)
 		end
 		if focusedPin then Style(focusedPin, false) focusedPin = nil end
+		Unmerge()
 		S.ClearPinSet(set)
 		wipe(drawn)
 		HideStockPins()
@@ -608,11 +802,38 @@ Soon = function()
 	end)
 end
 
+local function ReadClosed()
+	if not ClosedReads() then return end
+	if not set then set = S.PinSet("quests", 1, 5) end
+	if not offerSet then offerSet = S.PinSet("questoffers", 1, 4) end
+	ready = nil
+	reading = { list = Maps(), at = 1, found = {}, seen = {}, ids = {}, hostQuests = {}, own = true, closed = true,
+		ms = 0, frames = 0, worst = 0 }
+	reader:Show()
+end
+
+local function ClosedSoon()
+	stale = true
+	if closedWaiting then return end
+	closedWaiting = true
+	C_Timer.After(1, function()
+		closedWaiting = false
+		if stale and not map:IsShown() then ReadClosed() end
+	end)
+end
+
+-- the map opening: what was read while it was closed goes up at once; still to be read, it's started now
+local function Opened()
+	if stale then mod:RefreshQuests() return end
+	Put()
+	Soon()                                          -- (and read again, in case the game moved one as it opened)
+end
+
 function mod:SetupQuests(worldMap)
 	map = worldMap
 	if events then return end                   -- (once: its events and hooks)
 	events = CreateFrame("Frame")
-	for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_POI_UPDATE", "QUEST_WATCH_LIST_CHANGED", "SUPER_TRACKING_CHANGED", "CVAR_UPDATE", "QUESTLINE_UPDATE" }) do
+	for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_POI_UPDATE", "QUEST_WATCH_LIST_CHANGED", "SUPER_TRACKING_CHANGED", "CVAR_UPDATE", "QUESTLINE_UPDATE", "ZONE_CHANGED_NEW_AREA" }) do
 		pcall(events.RegisterEvent, events, e)
 	end
 	events:SetScript("OnEvent", function(_, event, cvar)
@@ -620,6 +841,8 @@ function mod:SetupQuests(worldMap)
 		if map:IsShown() then
 			Soon()
 			C_Timer.After(0.2, HideStockPins)
+		else
+			ClosedSoon()
 		end
 	end)
 	hooksecurefunc(map, "OnMapChanged", Soon)
@@ -628,24 +851,24 @@ function mod:SetupQuests(worldMap)
 	if map.RefreshAllDataProviders then
 		hooksecurefunc(map, "RefreshAllDataProviders", function() C_Timer.After(0, HideStockPins) end)
 	end
-	map:HookScript("OnShow", Soon)
+	map:HookScript("OnShow", Opened)
 	-- (the game puts its pins up, or back, at times none of the above says: looked at a few times a second while the
 	-- map's open. Not in combat, where touching some of them is refused)
 	local watch, since = CreateFrame("Frame", nil, map), 0
+	local mergeSince = 0
 	watch:SetScript("OnUpdate", function(_, elapsed)
+		mergeSince = mergeSince + elapsed
+		if mergeSince >= 0.1 then mergeSince = 0 Merge() end          -- (a zoom brings icons together or apart)
 		since = since + elapsed
 		if since < 0.2 then return end
 		since = 0
-		if not InCombatLockdown() then HideStockPins() end
-	end)
-	-- (closed while its zones were being read: left there, and read as the map next opens)
-	map:HookScript("OnHide", function()
-		if reading then
-			reading = nil
-			reader:Hide()
-			dirty = true
+		if not InCombatLockdown() then
+			HideStockPins()
+			HideStockAreas()
 		end
 	end)
+	-- (closed: read once more for its next opening, in case something was still being read or waited for)
+	map:HookScript("OnHide", ClosedSoon)
 end
 
 -- (FinalMap) where a quest of your log is on the stitched world now: u, v of its icon on the map, nil when it has

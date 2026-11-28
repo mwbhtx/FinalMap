@@ -581,6 +581,7 @@ local function ZoneEnter(pin)
 	local d = pin.data
 	GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
 	GameTooltip:AddLine(ZoneName(d.map), 1, 0.82, 0)
+	GameTooltip:AddLine(L["Somewhere in this zone (exact spot unknown)"], 0.6, 0.6, 0.6)
 	for i, r in ipairs(d.people) do
 		if i > LIST_MAX then
 			GameTooltip:AddLine(L["... and %d more"]:format(#d.people - LIST_MAX), 0.6, 0.6, 0.6)
@@ -600,6 +601,23 @@ local function PersonFor(people, full, guid)
 	local key = guid or full
 	if not people[key] then people[key] = { full = full, guid = guid } end
 	return people[key]
+end
+
+-- every friend's and guild member's icon has the turning ring your group's dots have
+local function Swirl(pin)
+	if mod.SpinRing then mod.SpinRing(pin) end
+end
+
+-- who stands for a zone's icon: the first friend there whose class is known, else the first member whose is
+local function Face(people)
+	local any
+	for _, r in ipairs(people) do
+		if r.class then
+			if r.friend then return r.class end
+			any = any or r.class
+		end
+	end
+	return any
 end
 
 local function Redraw()
@@ -653,6 +671,7 @@ local function Redraw()
 				local pin = S.AddPin(dotSet, person.u, person.v, DotLook(p.class),
 					{ full = person.sender, p = p, roster = person.roster })
 				pin.finalmapNoPress = true     -- (PadView.lua: nothing to press, the controller's A zooms in under it)
+				Swirl(pin)
 				pin:SetScript("OnEnter", DotEnter)
 				pin:SetScript("OnLeave", GameTooltip_Hide)
 			elseif id then
@@ -664,7 +683,9 @@ local function Redraw()
 	for id, people in pairs(zones) do
 		local l, rr, t, b = S.Rect(id)
 		table.sort(people, ByName)
-		local pin = S.AddPin(zoneSet, (l + rr) / 2, (t + b) / 2, BADGE, { map = id, people = people })
+		local class = Face(people)
+		local pin = S.AddPin(zoneSet, (l + rr) / 2, (t + b) / 2, class and DotLook(class) or BADGE, { map = id, people = people })
+		Swirl(pin)
 		pin.finalmapNoPress = true         -- (a badge sits in the middle of its zone, where A zooms into it)
 		if not pin.Count then
 			pin.Count = pin:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")

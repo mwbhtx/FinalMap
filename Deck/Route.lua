@@ -85,6 +85,17 @@ local function Announce(p)
 end
 
 local function Replan()
+	-- (a straight line asked for, Route.Line: no planning, you to the place. The far end has its continent, so
+	-- the minimap doesn't draw a line to a place across the sea)
+	if Route.straight then
+		planAt = GetTime()
+		local tu, tv = target()
+		local pu, pv = Data.PlayerWorld()
+		plan, Route.plan = nil, nil
+		pts = tu and pu and { { pu, pv, nil, "walk", live = true }, { tu, tv, Data.ContinentAt(tu, tv), "walk" } } or nil
+		planDirty = true
+		return
+	end
 	-- (a terrain search for the last plan still running: it's let finish, not started over every few seconds)
 	if Deck.Planner.Busy() then planAt = GetTime() return end
 	planAt = GetTime()
@@ -153,6 +164,12 @@ local function DrawMap()
 			local r, g, b = Route.Color(c[4])
 			S.AddLine(planSet, a[1], a[2], c[1], c[2], w, r, g, b, 0.95)
 		end
+		-- (a straight line's far end marked with what's there: its own marker, which stays as the sidebar changes)
+		if Route.straight then
+			local e = pts[#pts]
+			local p = S.AddPin(planSet, e[1], e[2], { texture = Route.icon or "Interface\\Minimap\\ObjectIcons", coords = Route.coords, size = 20 })
+			p:EnableMouse(false)
+		end
 	end
 	S.ClearPinSet(liveSet)
 	local a, c = pts[1], pts[2]
@@ -185,8 +202,46 @@ local function MiniLine(i)
 	return l
 end
 
+-- a straight line's gold arrow on the minimap: at its edge, pointing the way, while the place is off it; a gold dot on
+-- the place once it's on it
+local miniArrow, miniDot
+
 local function HideMini(from)
 	for k = from, #minilines do minilines[k]:Hide() end
+	if from == 1 then
+		if miniArrow then miniArrow:Hide() end
+		if miniDot then miniDot:Hide() end
+	end
+end
+
+-- x, y: the place from the minimap's middle, px; R: the circle's radius
+local function MiniMark(x, y, R)
+	if not x then
+		if miniArrow then miniArrow:Hide() miniDot:Hide() end
+		return
+	end
+	if not miniArrow then
+		MiniLine(1):Hide()                             -- (the frame they're on, made with the first line)
+		miniArrow = mini:CreateTexture(nil, "OVERLAY", nil, 2)
+		miniArrow:SetTexture("Interface\\Minimap\\MiniMap-QuestArrow")
+		miniArrow:SetSize(32, 32)
+		miniDot = mini:CreateTexture(nil, "OVERLAY", nil, 2)
+		miniDot:SetTexture((ns.Media and ns.Media.path or "") .. "Textures\\Disc.tga")
+		miniDot:SetVertexColor(1, 0.82, 0.2)
+		miniDot:SetSize(10, 10)
+	end
+	local d, edge = math.sqrt(x * x + y * y), R - 10
+	local far = d > edge
+	miniArrow:SetShown(far)
+	miniDot:SetShown(not far)
+	if far then
+		miniArrow:ClearAllPoints()
+		miniArrow:SetPoint("CENTER", Minimap, "CENTER", x / d * edge, y / d * edge)
+		miniArrow:SetRotation(-math.atan2(x, y))
+	else
+		miniDot:ClearAllPoints()
+		miniDot:SetPoint("CENTER", Minimap, "CENTER", x, y)
+	end
 end
 
 -- the part of the segment (x0, y0) -> (x1, y1) inside the circle of radius R at the origin: two fractions (nil: none)
@@ -254,6 +309,7 @@ local function DrawMini()
 		end
 	end
 	HideMini(n + 1)
+	if Route.straight then MiniMark(sx[#pts], sy[#pts], R) elseif miniArrow then miniArrow:Hide() miniDot:Hide() end
 end
 
 --------------------------------------------------------------------------------
@@ -301,6 +357,8 @@ function Route.Describe(p)
 end
 
 function Route.Track(getUV, owner, name)
+	Route.straight, Route.icon, Route.coords = nil, nil, nil
+	ClearMap()
 	Route.told = false
 	target = getUV
 	Route.owner = owner
@@ -316,7 +374,19 @@ function Route.To(u, v, owner, name)
 	Route.Track(function() return u, v end, owner, name)
 end
 
+-- a straight line from you to a place, with no way planned: it stays, on both maps, until it's taken off
+function Route.Line(u, v, owner, name, icon, coords)
+	Route.To(u, v, owner, name)
+	Route.straight, Route.icon, Route.coords = true, icon, coords
+end
+
+-- what a change of view takes off: a planned route, not a straight line
+function Route.ClearPlanned()
+	if not Route.straight then Route.Clear() end
+end
+
 function Route.Clear()
+	Route.straight, Route.icon, Route.coords = nil, nil, nil
 	Deck.Planner.Cancel()
 	target = nil
 	plan, pts = nil, nil

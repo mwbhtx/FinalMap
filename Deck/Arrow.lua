@@ -82,6 +82,7 @@ local function Secret(v) return issecretvalue and issecretvalue(v) end
 local broken = false
 local function Update()
 	if Deck.db and Deck.db.arrow == false then f:Hide() return end
+	if Route.straight then f:Hide() return end        -- (a straight line: its arrow is the minimap's, and it stays on arriving)
 	local tu, tv = Route.Target()
 	if not tu then f:Hide() return end
 	if not f:IsShown() then Place() end   -- (its saved place, once the settings are in)

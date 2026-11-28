@@ -851,7 +851,7 @@ function S.AddPin(set, u, v, look, data)
 	local size = look.size or 16
 	pin:SetParent(PinCell(set, u, v))
 	pin:SetSize(size, size)
-	pin:SetScale(S.iconScale or 1)           -- (the menu's Icon size: S.SetIconScale)
+	pin:SetScale((S.iconScale or 1) * (set.scale or 1))   -- (the menu's Icon size: S.SetIconScale; a set's own size too)
 	pin:SetFrameLevel(set.frame:GetFrameLevel())
 	pin.anchor = Anchor(u * W, v * H)
 	pin:ClearAllPoints()
@@ -977,7 +977,7 @@ end
 -- (Townsfolk are never shown further out than their own: there are thousands of them)
 local places = { from = nil, sets = { dungeons = true, boats = true, zeppelins = true, flight = true },
 	world = { friends = true, friendzones = true, boats = true, zeppelins = true,
-		routes = true, flight = true, route = true, quests = true } }
+		routes = true, flight = true, route = true, quests = true, questdots = true } }
 
 function S.WorldPinsHidden(key)
 	return places.hidden and places.world[key] or false
@@ -1015,7 +1015,7 @@ function S.SetIconScale(k)
 	if k == (S.iconScale or 1) then return end
 	S.iconScale = k
 	for _, set in pairs(sets) do
-		for _, pin in ipairs(set.pins) do pin:SetScale(k) end
+		for _, pin in ipairs(set.pins) do pin:SetScale(k * (set.scale or 1)) end
 	end
 end
 

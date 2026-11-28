@@ -1,6 +1,6 @@
 --------------------------------------------------------------------------------
 -- Pin: the one marker the search shows on the map, for the result you're pointing at: its
--- category's icon, and a gold ring round it that swells and fades, over and over, so it's
+-- category's icon, and a gold trail turning round it, so it's
 -- easy to find among the map's other icons. It's a pin of the map's own (Stitch.lua's pin
 -- sets), so it pans and zooms with the map and never changes size on screen.
 --------------------------------------------------------------------------------
@@ -8,48 +8,20 @@
 local _, ns = ...
 local Deck = ns.Deck
 local S = ns.MapStitch
+local mod = ns:GetModule("worldmap")
 
 local Pin = {}
 Deck.Pin = Pin
 
 local SIZE = 24             -- the icon
-local RING = 46             -- the ring, at rest; it swells to PULSE times that and fades
-local PULSE = 1.7
-local SECONDS = 1.3         -- one pulse
-local GOLD = { 1, 0.82, 0.2 }
+-- the turning trail's width: close round what it marks
+local ROUND_MARKER = 28       -- our own marker's icon
+local ROUND_QUEST = 24        -- a quest's icon (the map's own marker), times the quest marker size
+local ROUND_YOU = 40          -- your arrow
 
 local set, pin
 
-local function Ring(parent, size, color)
-	local ring = parent:CreateTexture(nil, "BACKGROUND")
-	local GOLD = color or GOLD
-	ring:SetSize(size or RING, size or RING)
-	ring:SetPoint("CENTER")
-	ring:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 1)
-	-- a plain ring: the group-dot ring the map already draws, or the game's own minimap ping
-	if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("WhiteCircle-RaidBlips") then
-		ring:SetAtlas("WhiteCircle-RaidBlips")
-	else
-		ring:SetTexture("Interface\\Minimap\\Ping\\ping2")
-	end
-	ring:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 1)
-
-	local group = ring:CreateAnimationGroup()
-	group:SetLooping("REPEAT")
-	local grow = group:CreateAnimation("Scale")
-	grow:SetScaleFrom(1 / PULSE, 1 / PULSE)
-	grow:SetScaleTo(1, 1)
-	grow:SetDuration(SECONDS)
-	grow:SetOrigin("CENTER", 0, 0)
-	local fade = group:CreateAnimation("Alpha")
-	fade:SetFromAlpha(0.95)
-	fade:SetToAlpha(0)
-	fade:SetDuration(SECONDS)
-	ring.pulse = group
-	return ring
-end
-
--- Every ring is a pin of its own in the lowest layer, so it pulses UNDER the icons: its marker's own, the small
+-- Every ring is a pin of its own in the lowest layer, so it turns UNDER the icons: its marker's own, the small
 -- ones of the other matches, the map's and the player's arrow. (A ring made a child of its icon's pin was in the
 -- icon's layer, above everything lower.)
 local ringSet
@@ -58,7 +30,10 @@ local function MakeRing(u, v, size)
 	local p = S.AddPin(ringSet, u, v, { texture = "Interface\\Buttons\\WHITE8X8", size = 8 })
 	p:EnableMouse(false)
 	p.Icon:SetAlpha(0)                    -- (only the ring shows)
-	p.ring = Ring(p, size)
+	mod.SpinRing(p, size - 4)             -- (Nav.lua: the group dots' turning tail, as round a quest pointed at)
+	p.Ring:Hide()                         -- (the tail only, no still ring)
+	p.ring = p.Spin
+	p.ring.pulse = p.SpinTurn
 	return p
 end
 
@@ -68,7 +43,7 @@ local function Build(u, v, icon, coords)
 	set = S.PinSet("deck_selected", 1, 12)      -- from the whole-world zoom in; over the map's other icons
 	pin = S.AddPin(set, u, v, { texture = icon or "Interface\\Minimap\\ObjectIcons", coords = coords, size = SIZE })
 	pin:EnableMouse(false)                     -- (a marker, not a button: the map under it still takes the cursor)
-	ringPin = MakeRing(u, v, RING)
+	ringPin = MakeRing(u, v, ROUND_MARKER)
 end
 
 -- the marker at a place on the stitched world (u, v), with the icon of what's there
@@ -82,6 +57,8 @@ function Pin.Show(u, v, icon, coords)
 		S.Look(pin.Icon, { texture = icon or "Interface\\Minimap\\ObjectIcons", coords = coords })
 	end
 	pin:SetShown(icon ~= false)             -- (false: no icon of ours; the map's own is there, and the pulse comes from behind it)
+	local round = icon == false and ROUND_QUEST * (mod.db.questScale or 1) or ROUND_MARKER
+	ringPin.ring:SetSize(round, round)
 	ringPin:Show()
 	ringPin.ring:Show()
 	if not ringPin.ring.pulse:IsPlaying() then ringPin.ring.pulse:Play() end
@@ -103,7 +80,6 @@ end
 -- apart (they're grouped again each time the zoom changes), and clicking a group zooms in on it.
 --------------------------------------------------------------------------------
 
-local mod = ns:GetModule("worldmap")
 local CELL = 24             -- px: icons in the same square of this size at the current zoom become one
 local allSet, allKey, allPoints, allIcon, lastZoom, hooked
 
@@ -214,8 +190,8 @@ function Pin.Reset()
 end
 
 --------------------------------------------------------------------------------
--- Where you are: a ring that swells and fades over your own place, for a few seconds (Find me), so the
--- map's arrow is easy to pick out. The same gold ring as a search result's, under the arrow.
+-- Where you are: the turning trail round your own place, for a few seconds (Find me), so the
+-- map's arrow is easy to pick out. The same gold trail as a search result's, under the arrow.
 --------------------------------------------------------------------------------
 
 local youPin, youToken
@@ -223,7 +199,7 @@ local youPin, youToken
 function Pin.Pulse(u, v, seconds)
 	if not (S and S.IsBuilt and S.IsBuilt()) or not u then return end
 	if not youPin then
-		youPin = MakeRing(u, v, 64)           -- (the same ring as a search result's, a little bigger)
+		youPin = MakeRing(u, v, ROUND_YOU)    -- (the same trail as a search result's, wider)
 	else
 		S.MovePin(ringSet, youPin, u, v)
 	end
