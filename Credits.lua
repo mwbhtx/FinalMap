@@ -1,5 +1,6 @@
 --------------------------------------------------------------------------------
--- Who has made FinalMap: What's new's Credits page (News.lua). Each group is a heading and its
+-- Who has made OpenMap, which FinalMap is a fork of (the credit for the map, its art and most of the code is
+-- theirs): What's new's Credits page (News.lua). Each group is a heading and its
 -- people: { name, what they made (through L: it's translated) }. A contribution adds its line here,
 -- under the name you go by on GitHub or CurseForge (never a real name you haven't given us), in the
 -- same change that brings it.
@@ -9,11 +10,14 @@ local _, ns = ...
 local L = ns.L
 
 ns.Credits = {
+	{ "OpenMap", {
+		{ L["FinalMap is a fork of OpenMap. The map, its art and most of its code are the work of OpenMap's authors and contributors, credited here."] },
+	} },
 	{ L["Made by"], {
 		{ "Ji Unit (RP-PvP Horde)" },
 	} },
 	{ L["Maps painted by hand"], {
-		{ "Santiago Reyes", L["Hand painted custom art for FinalMap including the sea elements, blank land between zones, and his maps of WoW Forever dungeons."] },
+		{ "Santiago Reyes", L["Hand painted custom art for OpenMap including the sea elements, blank land between zones, and his maps of WoW Forever dungeons."] },
 	} },
 	{ L["Programming"], {   -- (not "Code": that's the Pins code button's word)
 		{ "daxtron2", L["the map's hitches while panning, found and measured with /finalmap bench"] },
@@ -31,9 +35,9 @@ ns.Credits = {
 		{ "Luquatic", L["the yellow ping hidden with your arrow"] },
 		{ "puschie286", L["one marker per friend or guildmate, none left over when they join your group, and the newest dungeons' entrances"] },
 		{ "k4m1", L["the controller map option turned on in combat, and B by a quest's details"] },
-		{ "FlyingPenguin98", L["FinalMap's map with a controller (the Gamepad UI)"] },
+		{ "FlyingPenguin98", L["OpenMap's map with a controller (the Gamepad UI)"] },
 		{ "bv101rj", L["Questie 12.8's icons found on the map"] },
-		{ "Rambomst", L["the quest level on FinalMap's quest icons"] },
+		{ "Rambomst", L["the quest level on OpenMap's quest icons"] },
 		{ "kr0ozin", L["place names and quest areas on the controller map, and it reopening as you set"] },
 		{ "Vennomfang", L["the map in combat, ClassicUI Forever's window, and Esc on a dungeon's map"] },
 		{ "cscoder69", L["the zones' tiles baked in Brazilian Portuguese, less work while the map is closed or moving, and its art ready before it opens"] },

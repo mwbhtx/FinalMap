@@ -14,8 +14,9 @@ Zephras Isle is on the map too, with its own painted island, detailed map and mi
 
 ## Credits and licences
 
-FinalMap is a fork of [OpenMap](https://www.curseforge.com/wow/addons/openmap) (MIT), whose authors and
-contributors are credited in the addon (What's new > Credits). Terrain routing uses data and code from
+FinalMap is a fork of [OpenMap](https://www.curseforge.com/wow/addons/openmap) (MIT). **The credit for the
+map, its art and most of the code belongs to OpenMap**, whose authors and contributors are listed in the
+addon (What's new > Credits). Terrain routing uses data and code from
 Lodestar (MIT, `LICENSE-Lodestar.txt`); toolbar glyphs are from Lucide (ISC, `LICENSE-Lucide.txt`);
 Ace3 libraries under `Libs/`. QuestieDB (GPLv3) is a dependency only and is not included.
 

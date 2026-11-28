@@ -4,9 +4,8 @@
 
 - **Artist permission.** The maps and sea art by Santiago Reyes (`MapDungeonDrawn/`, `MapChart/`,
   `MapGapFill/`) are not covered by the MIT licence. `NOTICE.md` records permission given to
-  **OpenMap**. Get Santiago Reyes's OK for FinalMap before publishing, or leave that art out.
-- **Credit wording.** The in-game credits say the art was painted "for FinalMap" (`Credits.lua`).
-  Fix that if it was painted for OpenMap.
+  **OpenMap**. Credit alone doesn't pass that on: get Santiago Reyes's OK for FinalMap before
+  publishing, or leave that art out.
 
 ## Project fields
 
@@ -59,9 +58,9 @@ Type `/finalmap` for settings.
 
 **Credits**
 
-FinalMap is a fork of [OpenMap](https://www.curseforge.com/wow/addons/openmap) (MIT) by the OpenMap
-contributors. Terrain routing uses data and code from Lodestar by Daniel Costa (MIT). Toolbar glyphs
-are from Lucide (ISC). Hand-painted art by Santiago Reyes. Map art is Blizzard Entertainment's.
+FinalMap is a fork of [OpenMap](https://www.curseforge.com/wow/addons/openmap) (MIT). The credit for
+the map, its art and most of the code belongs to OpenMap's authors and contributors. Terrain routing uses data and code from Lodestar by Daniel Costa (MIT). Toolbar glyphs
+are from Lucide (ISC). Hand-painted art by Santiago Reyes, made for OpenMap. Map art is Blizzard Entertainment's.
 QuestieDB is a separate addon and is not included.
 
 ## Screenshots to take
