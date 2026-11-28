@@ -3,8 +3,7 @@
 Usage: python tools/package.py [output folder]
 
 Takes the files git tracks, plus new files not yet committed, less anything
-.gitignore or .pkgmeta leaves out. The zip goes to Documents/Github/FinalMap-releases
-by default, outside the game's folder.
+.gitignore or .pkgmeta leaves out. The zip goes to dist/ by default (not committed).
 """
 import re
 import subprocess
@@ -15,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "FinalMap"
-ALWAYS_IGNORE = ["tools", "release", ".git", ".gitignore", ".pkgmeta"]
+ALWAYS_IGNORE = ["tools", "release", "dist", ".git", ".gitignore", ".pkgmeta"]
 
 
 def pkgmeta_ignores():
@@ -52,7 +51,7 @@ def main():
     if missing:
         sys.exit(f"listed in the .toc but not packaged: {missing}")
 
-    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / "Documents" / "Github" / f"{NAME}-releases"
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist"
     folder.mkdir(parents=True, exist_ok=True)
     out = folder / f"{NAME}-{version}.zip"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:

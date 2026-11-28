@@ -19,11 +19,12 @@
 
 ## File upload
 
-- **File:** `Documents/Github/FinalMap-releases/FinalMap-0.1.0.zip`
+- **File:** `dist/FinalMap-0.1.0.zip`
 - **Release type:** Release. (A project with no Release file may not show in the app.)
 - **Game version:** WoW Forever (1.60.1), matching Interface 16001
 - **Changelog:** the 0.1.0 section of `CHANGELOG.md`
-- **Related projects:** QuestieDB as a **Required dependency**
+- **Related projects:** [QuestieDB](https://www.curseforge.com/wow/addons/questiedb) (project ID 1696795) as a
+  **Required dependency**, so the CurseForge app installs it with FinalMap
 
 ## Description
 
@@ -52,7 +53,8 @@ keep working.
 - Routes that follow roads, boats, airships and flights
 - Quick Search buttons for the things you look up most
 
-Needs the **QuestieDB** addon.
+Needs the **QuestieDB** addon. The CurseForge app installs it for you; if you install by hand, download
+it too.
 
 Type `/finalmap` for settings.
 
@@ -61,7 +63,7 @@ Type `/finalmap` for settings.
 FinalMap is a fork of [OpenMap](https://www.curseforge.com/wow/addons/openmap) (MIT). The credit for
 the map, its art and most of the code belongs to OpenMap's authors and contributors. Terrain routing uses data and code from Lodestar by Daniel Costa (MIT). Toolbar glyphs
 are from Lucide (ISC). Hand-painted art by Santiago Reyes, made for OpenMap. Map art is Blizzard Entertainment's.
-QuestieDB is a separate addon and is not included.
+QuestieDB is a separate addon by its own authors.
 
 ## Screenshots to take
 
@@ -76,5 +78,5 @@ QuestieDB is a separate addon and is not included.
 
 1. Sign in at https://authors.curseforge.com and create a World of Warcraft addon project.
 2. Fill in the fields above and add the logo and screenshots.
-3. Run `python tools/package.py`, then upload the zip.
+3. Run `python tools/package.py`, then upload the zip from `dist/`.
 4. Optional: add `## X-Curse-Project-ID: <id>` to `FinalMap.toc` once the project exists.

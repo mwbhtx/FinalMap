@@ -10,3 +10,4 @@ ignore:
   - .gitignore
   - tools
   - release
+  - dist
