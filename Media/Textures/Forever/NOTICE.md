@@ -7,10 +7,9 @@ OpenMap use it. Each is made by a script in `tools/`, so it
 can be rebuilt from the game's files; the few touched by hand (marked below) are
 Blizzard's art edited by hand, kept in `art/edits/`.
 
-**OpenMap's own icon**: `OpenMapIcon` and `OpenMapIconRound` (cut to the gold ring) (shared by both clients, in `Media/Textures/`: the AddOns list,
-the minimap button, the map's menu and portrait) is OpenMap's own picture, not Blizzard's: a map scroll
-in a gold ring, drawn by zloyeb and used with his permission (not covered by OpenMap's MIT licence),
-shrunk from `art/icon/openmap.png` by `tools/icon/build.py`.
+**FinalMap's icon**: `FinalMapIcon` and `FinalMapIconRound` (cut to the gold ring) (in `Media/Textures/`: the
+AddOns list, the minimap button, the map's menu and portrait) is not Blizzard's art: a rolled
+parchment map and compass in a gold ring, made for FinalMap by mwbhtx with ChatGPT's image generator.
 
 The shared `GroupRing.tga` uses Blizzard's `WhiteCircle-RaidBlips` sprite from the
 Forever atlas (file data ID 1523129). `tools/icon/group_ring.py` composites the

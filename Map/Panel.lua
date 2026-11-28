@@ -17,7 +17,7 @@ local L = ns.L
 local d = mod.defaults
 d.menuPos = false               -- { left, top, screen = true } on the screen once dragged (one on the map, from before: dropped)
 d.menuOpen = false
-d.openSearch = true             -- the map opens with the sidebar on its search (Deck/UI.lua)
+d.openSearch = false            -- the map opens with the sidebar on its search (Deck/UI.lua)
 d.menuDock = false             -- (FinalMap) not used: the settings window opens centred on the screen
 d.menuWidth = 700             -- floating settings panel width
 d.menuHeight = false         -- optional manually chosen height (false: fit contents)
@@ -1241,6 +1241,8 @@ SetOpen = function(on)
 		-- (over the window's border, drawn on a frame of its own far above the window: behind it the X was unseen. Set
 		-- at each opening, as moving the window between the map and the screen shifts the levels)
 		menu.close:SetFrameLevel(math.min(10000, menu:GetFrameLevel() + 600))
+		-- a higher strata too: no frame level can lift it over something in one above the menu's
+		menu.close:SetFrameStrata("FULLSCREEN_DIALOG")
 		menu.close:Show()
 	else
 		menu:Hide()

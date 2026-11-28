@@ -2,7 +2,7 @@
 -- Ways into FinalMap's menu besides its button on the map (which can be hidden:
 -- Panel.lua's mapButtons): the game's addon compartment (the minimap's AddOns
 -- list) and, when turned on, a button on the minimap's edge, dragged round it.
--- Click: the map with its menu open; right-click: the options window.
+-- Click: the map; right-click: FinalMap's settings.
 --------------------------------------------------------------------------------
 
 local _, ns = ...
@@ -13,7 +13,7 @@ local d = mod.defaults
 d.minimapButton = true          -- a button on the minimap's edge (on by default in FinalMap: the way into its settings)
 d.minimapAngle = 200            -- where round the minimap it sits (degrees, counter-clockwise from east)
 
-local ICON = "Interface\\AddOns\\FinalMap\\Media\\Textures\\FinalMapIconRound"   -- (FinalMap's own, by zloyeb, cut to its gold ring: tools/icon/build.py)
+local ICON = "Interface\\AddOns\\FinalMap\\Media\\Textures\\FinalMapIconRound"   -- (FinalMap's own compass, cut to its gold ring)
 local button
 
 local function OpenMenu()
@@ -25,9 +25,15 @@ local function OpenWindow()
 	if ACD then ACD:Open("FinalMap") end
 end
 
--- (FinalMap) one menu: either click opens it; the separate options window is not offered
-local function Click()
-	OpenMenu()
+-- left: the map (again to close it); right: FinalMap's settings
+local function Click(mouse)
+	if mouse == "RightButton" then
+		OpenMenu()
+	elseif InCombatLockdown() then
+		ns:Print(L["The map can't be opened from here in combat. Use your map key."])
+	else
+		ToggleWorldMap()
+	end
 end
 
 local function Tip(owner)
@@ -37,7 +43,8 @@ local function Tip(owner)
 	local tooltip = brokerTooltip and owner or GameTooltip
 	if not brokerTooltip then tooltip:SetOwner(owner, "ANCHOR_LEFT") end
 	tooltip:AddLine("|cff" .. ns.ACCENT .. "Final|rMap")
-	tooltip:AddLine(L["Click: FinalMap settings"], 1, 1, 1)
+	tooltip:AddLine(L["Click: open the map"], 1, 1, 1)
+	tooltip:AddLine(L["Right-click: FinalMap settings"], 1, 1, 1)
 	if owner == button then tooltip:AddLine(L["Drag: move it round the minimap"], 0.6, 0.6, 0.6) end
 	if not brokerTooltip then tooltip:Show() end
 end
@@ -54,25 +61,17 @@ local function Place()
 	button:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
 end
 
--- Blizzard's own minimap button: the tracking button's border round the icon
+-- A minimap button drawn by its icon alone: the compass has a rim of its own,
+-- so it wears no tracking border or background
 local function Make()
 	button = CreateFrame("Button", "FinalMapMinimapButton", Minimap)
 	button:SetSize(31, 31)
 	button:SetFrameStrata("MEDIUM")
 	button:SetFrameLevel(8)
 	button:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
-	local bg = button:CreateTexture(nil, "BACKGROUND")
-	bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
-	bg:SetSize(20, 20)
-	bg:SetPoint("TOPLEFT", 7, -5)
 	local icon = button:CreateTexture(nil, "ARTWORK")
 	icon:SetTexture(ICON)
-	icon:SetSize(17, 17)
-	icon:SetPoint("TOPLEFT", 7, -6)
-	local border = button:CreateTexture(nil, "OVERLAY")
-	border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-	border:SetSize(53, 53)
-	border:SetPoint("TOPLEFT")
+	icon:SetAllPoints(button)
 	button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	button:RegisterForDrag("LeftButton")
 	button:SetScript("OnClick", function(_, mouse) Click(mouse) end)

@@ -19,9 +19,6 @@ end
 -- "Find me" and "Search" are always first on the bar and are not in this list.
 local DEFAULT_SHORTCUTS = {
 	{ id = "inn", label = "Find Inns", cat = "innkeeper" },
-	{ id = "bank", label = "Find Banks", cat = "banker" },
-	{ id = "ah", label = "Find Auction House", cat = "auctioneer" },
-	{ id = "mytrainer", label = "Find My Class Trainer", cat = "classTrainer", sub = "PLAYER" },
 }
 
 -- "Stable master" -> "Find Stable Master": a shortcut's name says what it does
@@ -49,6 +46,15 @@ local function InitDB()
 		local named = {}
 		for _, s in ipairs(DEFAULT_SHORTCUTS) do named[s.id] = s.label end
 		for _, s in ipairs(d.shortcuts) do s.label = named[s.id] or Deck.FindLabel(s.label) end
+	end
+	-- (the bank, auction house and class trainer buttons are no longer on the bar: taken off saved bars once;
+	-- one added back from the search stays)
+	if d.barTrimmed ~= 1 then
+		d.barTrimmed = 1
+		local gone = { bank = true, ah = true, mytrainer = true }
+		for i = #d.shortcuts, 1, -1 do
+			if gone[d.shortcuts[i].id] then table.remove(d.shortcuts, i) end
+		end
 	end
 	if type(d.questCollapsed) ~= "table" then d.questCollapsed = {} end   -- zone headings folded in the Modern quest list
 	if type(d.theme) ~= "string" then d.theme = "blizzard" end   -- blizzard | modern | dark (Deck/Theme.lua)
@@ -87,6 +93,11 @@ frame:SetScript("OnEvent", function(_, event, name)
 		if worldmap and worldmap.db and not worldmap.db.arrowOnTopSet then
 			worldmap.db.arrowOnTopSet = true
 			worldmap.db.playerArrowOnTop = true
+		end
+		-- "Always open with search" is off by default: saves from when it was on are switched off, once
+		if worldmap and worldmap.db and not worldmap.db.openSearchOffSet then
+			worldmap.db.openSearchOffSet = true
+			worldmap.db.openSearch = false
 		end
 		local ok, err = pcall(GiveMapItsData)
 		if not ok then geterrorhandler()(err) end
