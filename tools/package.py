@@ -2,6 +2,8 @@
 
 Usage: python tools/package.py [output folder]
 
+The version comes from git (tag releases as v1.2.3).
+
 Takes the files git tracks, plus new files not yet committed, less anything
 .gitignore or .pkgmeta leaves out. The zip goes to dist/ by default (not committed).
 """
@@ -36,13 +38,20 @@ def tracked_files():
     return sorted(p for p in out.split("\0") if p and (ROOT / p).is_file())
 
 
+def project_version():
+    """The tag on this commit, else the last tag and how far past it, else the short revision."""
+    return subprocess.run(
+        ["git", "-c", "safe.directory=*", "describe", "--tags", "--always", "--dirty"],
+        cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+
 def main():
     ignored = ALWAYS_IGNORE + pkgmeta_ignores()
     files = [p for p in tracked_files()
              if not any(p == i or p.startswith(i.rstrip("/") + "/") or fnmatch(p, i) for i in ignored)]
 
     toc = (ROOT / f"{NAME}.toc").read_text(encoding="utf-8-sig")
-    version = re.search(r"^## Version: *(\S+)", toc, re.M).group(1)
+    version = project_version()
 
     # every file the game is told to load must be in the zip
     wanted = [re.sub(r"\s*\[.*\]\s*$", "", line).strip().replace("\\", "/")
@@ -56,7 +65,12 @@ def main():
     out = folder / f"{NAME}-{version}.zip"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for path in files:
-            archive.write(ROOT / path, f"{NAME}/{path}")
+            if path == f"{NAME}.toc":
+                # filled in as CurseForge's packager does for its own builds
+                data = (ROOT / path).read_bytes().replace(b"@project-version@", version.encode())
+                archive.writestr(f"{NAME}/{path}", data, zipfile.ZIP_DEFLATED)
+            else:
+                archive.write(ROOT / path, f"{NAME}/{path}")
 
     size = sum((ROOT / p).stat().st_size for p in files)
     print(f"{out}\n{len(files)} files, {size / 1048576:.0f} MB unpacked, {out.stat().st_size / 1048576:.0f} MB zipped")

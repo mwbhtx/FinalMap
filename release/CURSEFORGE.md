@@ -1,30 +1,26 @@
 # CurseForge listing
 
-## Before you submit
-
-- **Artist permission.** The maps and sea art by Santiago Reyes (`MapDungeonDrawn/`, `MapChart/`,
-  `MapGapFill/`) are not covered by the MIT licence. `NOTICE.md` records permission given to
-  **OpenMap**. Credit alone doesn't pass that on: get Santiago Reyes's OK for FinalMap before
-  publishing, or leave that art out.
-
 ## Project fields
 
 - **Name:** FinalMap
 - **Summary:** One seamless world map with quest tracking, search and directions, for WoW Forever.
 - **Game:** World of Warcraft
 - **Categories:** Map & Minimap; Quests & Leveling as a second
-- **Logo:** `release/logo.png` (square, at least 400 x 400: the original parchment-and-compass image)
+- **Logo:** `release/logo.png` (400 x 400: the minimap button's round icon, enlarged from 128 x 128)
 - **License:** MIT License
-- **Source:** leave blank (the GitHub repository isn't public)
+- **Source:** https://github.com/mwbhtx/FinalMap
 
-## File upload
+## Builds
 
-- **File:** `dist/FinalMap-0.1.0.zip`
-- **Release type:** Release. (A project with no Release file may not show in the app.)
+CurseForge packages the GitHub repository itself (`.pkgmeta`), with every commit turned on:
+
+- An untagged commit becomes an **Alpha** file.
+- A tag such as `v0.1.0` becomes a **Release** file (one with `alpha` or `beta` in its name, that type).
+  A project with no Release file may not show in the app.
+- The version in the `.toc` is filled in from the tag, or the commit.
+- QuestieDB is listed in `.pkgmeta` as a **Required dependency**, so the CurseForge app installs it with
+  FinalMap.
 - **Game version:** WoW Forever (1.60.1), matching Interface 16001
-- **Changelog:** the 0.1.0 section of `CHANGELOG.md`
-- **Related projects:** [QuestieDB](https://www.curseforge.com/wow/addons/questiedb) (project ID 1696795) as a
-  **Required dependency**, so the CurseForge app installs it with FinalMap
 
 ## Description
 
@@ -74,9 +70,18 @@ QuestieDB is a separate addon by its own authors.
 5. The line and gold arrow on the minimap
 6. A painted dungeon map
 
+## What's new in game
+
+After editing `CHANGELOG.md`, run `python tools/changelog.py` and commit both.
+
 ## Steps
 
 1. Sign in at https://authors.curseforge.com and create a World of Warcraft addon project.
 2. Fill in the fields above and add the logo and screenshots.
-3. Run `python tools/package.py`, then upload the zip from `dist/`.
-4. Optional: add `## X-Curse-Project-ID: <id>` to `FinalMap.toc` once the project exists.
+3. Create an API token at https://www.curseforge.com/account/api-tokens, then add a webhook in the GitHub
+   repository (Settings > Webhooks) with the payload URL
+   `https://www.curseforge.com/api/projects/<project id>/package?token=<token>`. Never commit the token.
+4. To release: `git tag -a v0.1.1 -m v0.1.1`, then `git push origin v0.1.1`.
+5. Optional: add `## X-Curse-Project-ID: <id>` to `FinalMap.toc` once the project exists.
+
+`python tools/package.py` builds the same zip in `dist/`, for testing or uploading by hand.

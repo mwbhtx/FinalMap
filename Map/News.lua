@@ -24,7 +24,7 @@ local GOLD = { 1, 0.82, 0 }
 -- (Morpheus has the Latin alphabet only: the client's own font in Korean, Chinese and Russian)
 local NON_LATIN = { koKR = true, zhCN = true, zhTW = true, ruRU = true }
 local TITLE_FONT = NON_LATIN[GetLocale and GetLocale() or ""] and STANDARD_TEXT_FONT or "Fonts\\MORPHEUS.TTF"
-local URL = "https://github.com/openmap-world/openmap"   -- (FinalMap is built on OpenMap: its page, until FinalMap has one of its own)
+local URL = "https://github.com/mwbhtx/FinalMap"
 local SUPPORT_URL = URL
 local MONTHS = { "January", "February", "March", "April", "May", "June", "July", "August", "September",
 	"October", "November", "December" }
@@ -346,7 +346,7 @@ local function Build()
 	close:SetPoint("BOTTOMRIGHT", -14, FOOT - 34)
 	local credit = Look:Font(frame:CreateFontString(nil, "OVERLAY"), 13)
 	credit:SetPoint("BOTTOMLEFT", 16, 16)
-	credit:SetText(L["FinalMap is made by |cffe6b85cJi Unit (RP-PvP Horde)|r, and it's open source: join in on GitHub"])
+	credit:SetText(L["FinalMap is made by |cffe6b85cmwbhtx|r, based on OpenMap. Open source on GitHub"])
 	local link = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
 	-- (the address beside it in what's left of the width: a long line in some languages; it scrolls in a narrower box)
 	link:SetSize(math.max(160, math.min(300, W - 46 - (credit:GetStringWidth() or 0))), 22)

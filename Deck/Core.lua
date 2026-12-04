@@ -17,9 +17,7 @@ end
 
 -- A shortcut is { id, label, cat = category key, sub = class token or "PLAYER" (your own class) }.
 -- "Find me" and "Search" are always first on the bar and are not in this list.
-local DEFAULT_SHORTCUTS = {
-	{ id = "inn", label = "Find Inns", cat = "innkeeper" },
-}
+local DEFAULT_SHORTCUTS = {}
 
 -- "Stable master" -> "Find Stable Master": a shortcut's name says what it does
 function Deck.FindLabel(label)
@@ -57,7 +55,7 @@ local function InitDB()
 		end
 	end
 	if type(d.questCollapsed) ~= "table" then d.questCollapsed = {} end   -- zone headings folded in the Modern quest list
-	if type(d.theme) ~= "string" then d.theme = "blizzard" end   -- blizzard | modern | dark (Deck/Theme.lua)
+	if type(d.theme) ~= "string" then d.theme = "dark" end   -- blizzard | modern | dark (Deck/Theme.lua)
 	local ZOOM = 14                                          -- the map's zoom: 1 is the whole world; results fly in to this
 	-- (the first default was 6, too far out to see where a pin is: a saved 6 that nobody chose is replaced, once)
 	if type(d.panZoom) ~= "number" or (d.zoomDefault ~= ZOOM and d.panZoom == 6) then d.panZoom = ZOOM end
@@ -68,6 +66,15 @@ end
 function Deck.ResetShortcuts()
 	Deck.db.shortcuts = CopyShortcuts()
 	if Deck.UI and Deck.UI.Layout then Deck.UI.Layout() end
+end
+
+-- the shortcut bar's settings back to a new install's (Init.lua's Restore defaults, which reloads after)
+local SETTINGS = { "shortcuts", "theme", "panZoom", "arrow", "arrowPos", "routeColors", "routeWidth", "walkSpeed",
+	"minimapTrail", "blizzardLog" }
+function Deck.RestoreDefaults()
+	if not Deck.db then return end
+	for _, key in ipairs(SETTINGS) do Deck.db[key] = nil end
+	InitDB()
 end
 
 -- the map's townsfolk (pins for vendors, innkeepers...) come from QuestieDB too: given to the map as
@@ -88,12 +95,7 @@ frame:SetScript("OnEvent", function(_, event, name)
 	elseif event == "PLAYER_LOGIN" then
 		if not Deck.db then InitDB() end
 		if Deck.Theme then Deck.Theme.Init() end
-		-- "Your arrow over everything" is on by default: a save made while it was off is set to on, once (after that it is yours)
 		local worldmap = ns:GetModule("worldmap")
-		if worldmap and worldmap.db and not worldmap.db.arrowOnTopSet then
-			worldmap.db.arrowOnTopSet = true
-			worldmap.db.playerArrowOnTop = true
-		end
 		-- "Always open with search" is off by default: saves from when it was on are switched off, once
 		if worldmap and worldmap.db and not worldmap.db.openSearchOffSet then
 			worldmap.db.openSearchOffSet = true

@@ -14,8 +14,8 @@ local S = ns.MapStitch
 local mod = ns:GetModule("worldmap")
 local QL = Deck.QuestLog
 
-mod.defaults.dotsMap = true          -- objective dots on the world map
-mod.defaults.dotsMinimap = true      -- ... and on the minimap
+mod.defaults.dotsMap = false         -- objective dots on the world map
+mod.defaults.dotsMinimap = false     -- ... and on the minimap
 mod.defaults.dotsFocused = false     -- only the focused quest's (off: every quest in the log)
 mod.defaults.dotScale = 1
 

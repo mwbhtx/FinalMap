@@ -11,7 +11,7 @@ local L = ns.L
 
 local d = mod.defaults
 d.minimapButton = true          -- a button on the minimap's edge (on by default in FinalMap: the way into its settings)
-d.minimapAngle = 200            -- where round the minimap it sits (degrees, counter-clockwise from east)
+d.minimapAngle = 215            -- where round the minimap it sits (degrees, counter-clockwise from east)
 
 local ICON = "Interface\\AddOns\\FinalMap\\Media\\Textures\\FinalMapIconRound"   -- (FinalMap's own compass, cut to its gold ring)
 local button
@@ -55,7 +55,7 @@ _G.FinalMap_OnAddonCompartmentEnter = function(_, owner) Tip(owner) end
 _G.FinalMap_OnAddonCompartmentLeave = function() GameTooltip:Hide() end
 
 local function Place()
-	local a = math.rad(mod.db.minimapAngle or 200)
+	local a = math.rad(mod.db.minimapAngle or 215)
 	local r = Minimap:GetWidth() / 2 + 5
 	button:ClearAllPoints()
 	button:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)

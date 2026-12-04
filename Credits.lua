@@ -12,9 +12,10 @@ local L = ns.L
 ns.Credits = {
 	{ "OpenMap", {
 		{ L["FinalMap is a fork of OpenMap. The map, its art and most of its code are the work of OpenMap's authors and contributors, credited here."] },
+		{ "Ji Unit (RP-PvP Horde)" },
 	} },
 	{ L["Made by"], {
-		{ "Ji Unit (RP-PvP Horde)" },
+		{ "mwbhtx" },
 	} },
 	{ L["Maps painted by hand"], {
 		{ "Santiago Reyes", L["Hand painted custom art for OpenMap including the sea elements, blank land between zones, and his maps of WoW Forever dungeons."] },

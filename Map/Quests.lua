@@ -31,7 +31,7 @@ local TURN_IN = { atlas = "UI-QuestPoi-QuestBangTurnIn", texture = "Interface\\G
 local FOCUSED = { atlas = "UI-QuestPoi-QuestNumber-SuperTracked", texture = "Interface\\GossipFrame\\ActiveQuestIcon", size = 22 }
 local OFFER = { atlas = "QuestNormal", texture = "Interface\\GossipFrame\\AvailableQuestIcon", size = 22 }
 mod.defaults.questScale = 1         -- quest markers at this times their own size, on top of Icon size
-mod.defaults.questMarkScale = 1     -- the "?" or state mark inside a quest marker, at this times its own size
+mod.defaults.questMarkScale = 2     -- the "?" or state mark inside a quest marker, at this times its own size
 local SAME = 0.002              -- world (normalized): one quest's icons this close are one
 local EVERY = 0.5               -- seconds: the quest log changes in bursts
 local READ_MS = 3               -- ms a frame spent reading the zones' quests (READ_MAPS: zones a frame, with no clock)

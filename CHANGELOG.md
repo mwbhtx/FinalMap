@@ -1,5 +1,11 @@
 # FinalMap changelog
 
+## 0.1.1 - 2026-12-03
+- New default settings, and a Restore defaults button in the settings.
+- Report a problem and What's new now lead to FinalMap's own GitHub page.
+- What's new shows FinalMap's release notes.
+- The addon list shows the same round icon as the minimap button.
+
 ## 0.1.0
 - First release of FinalMap, a fork of OpenMap for WoW Forever.
 - Route planner: roads and terrain (Lodestar), zone-to-zone paths, boats, airships and flights.

@@ -20,7 +20,9 @@ d.zoneLevels = true
 d.moveFade = 0                  -- how much the map fades while you move (0 to 0.9)
 d.mapFpsCap = 0                 -- the frame rate at most while the map shows (the game's maxFPS, held then; 0: off, the game's own limit).
                                 --  60 from v0.8.9: a still map drawn uncapped heated GPUs (#233)
-d.zoomHidePins = false          -- other addons' icons (Questie's ...) hidden while the map zooms (off from v0.8.6)
+d.zoomHidePins = true           -- other addons' icons (Questie's ...) hidden while the map zooms
+d.zoomHidePinsOff = true        -- (WorldMap.lua's one-time changes for old saves, done already on a new
+d.softenOff = true              --  install: without these, its second login would run them)
 
 local map, sc, bar
 local labelProvider                     -- Blizzard's area label

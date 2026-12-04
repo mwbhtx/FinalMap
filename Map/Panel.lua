@@ -23,10 +23,10 @@ d.menuWidth = 700             -- floating settings panel width
 d.menuHeight = false         -- optional manually chosen height (false: fit contents)
 d.menuTab = "show"              -- the checklist's tab (TABS)
 d.favorites = {}                -- action and row ids, in the order they were starred: a button each on the map
-d.trayOpen = true               -- the favourites' row shown (the arrow beside the FinalMap button folds it)
+d.trayOpen = false              -- the favourites' row shown (the arrow beside the FinalMap button folds it)
 d.trayStarted = false           -- the first favourites given, once (a fresh install's, or one with none yet)
 d.tabRail = true                -- the FinalMap button and the favourites as tabs at the window's edge (off: a row in its bottom-left corner)
-d.mapButtons = false            -- (FinalMap) the FinalMap button, its favourites and tab rail on the map (off by default: the minimap button, /finalmap and the Deck bar open the menu)
+d.mapButtons = true             -- (FinalMap) the FinalMap button, its favourites and tab rail on the map
 local TRAY_START = {}            -- (FinalMap: no starred actions to start with; its search shortcuts are on the toolbar)
 
 local map, sc, menu, toggle, trayArrow, checks, favBar, tiles, zoomRow, miniRow, opacityRow, bodyScroll, scrollBody, bodyBar
@@ -633,7 +633,7 @@ local RAIL_FAV = { 32, 34 }     -- a favourite's
 local RAIL_GAP, RAIL_ARROW = 3, 16
 local RAIL_END = 44             -- kept clear at each end of an edge (the quest log button, the coordinates)
 local RAIL_QUEST_ROOM = 40      -- right side: room below the tabs for the windowed quest log toggle
-local RAIL_DEFAULT = { edge = "right", at = 0 }   -- (low on the right, past the end kept clear)
+local RAIL_DEFAULT = { edge = "left", at = 0.9 }  -- (high on the left)
 local DUNGEON_TABS = 2 * 42 + 3 -- a dungeon map's two tabs, along the right edge
 local VERTICAL = { left = true, right = true }
 local TIP_TOWARD = { right = "ANCHOR_LEFT", left = "ANCHOR_RIGHT", top = "ANCHOR_BOTTOM", bottom = "ANCHOR_TOP" }
@@ -1807,9 +1807,20 @@ function mod:SetupPanel(worldMap)
 	-- at the foot, on every tab: what the stars do
 	local hint = menu:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	hint:SetPoint("BOTTOMLEFT", PAD + 2, PAD - 2)
-	hint:SetWidth(inner - 24)  -- reserve the bottom-right resize handle
+	hint:SetWidth(inner - 180) -- reserve Restore defaults and the resize handle
 	hint:SetJustifyH("LEFT")
 	hint:SetText(L["A star puts that action or setting on the map as a button of its own."])
+
+	-- every setting back to a new install's (Init.lua), after asking
+	local restore = CreateFrame("Button", nil, menu, "UIPanelButtonTemplate")
+	restore:SetSize(140, 22)
+	restore:SetPoint("BOTTOMRIGHT", -28, 8)
+	restore:SetText(L["Restore defaults"])
+	restore:SetScript("OnClick", function() ns.ConfirmRestoreDefaults() end)
+	restore:SetScript("OnEnter", function(self)
+		Tip(self, "ANCHOR_TOP", L["Restore defaults"], { L["Every FinalMap setting back to how it comes. Your pins, notes, drawings and learned flight times are kept."] })
+	end)
+	restore:SetScript("OnLeave", GameTooltip_Hide)
 
 	-- The menu's height is calculated by Fill() from the visible tab's contents.
 	-- Its width and height can be resized; all columns, action tiles, search and
@@ -1840,7 +1851,7 @@ function mod:SetupPanel(worldMap)
 			entry.rule:SetWidth(math.max(1, COL - 10 - (entry.head:GetStringWidth() or 40)))
 		end
 		LayoutSliders()
-		hint:SetWidth(inner - 24)
+		hint:SetWidth(inner - 180)
 		return true
 	end
 
