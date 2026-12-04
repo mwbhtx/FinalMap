@@ -4,6 +4,11 @@
 local _, ns = ...
 
 ns.MapChangelog = {
+	{ version = "v0.1.2", date = "2026-12-03", items = {
+		"Fade icons while zooming is off by default again.",
+		"With the Questie addon too, a quest ready to turn in shows one \"?\" on the map, not two; choose whose in the settings.",
+		"Quest log: grey text, a green Complete check on finished quests, and larger quest icons in the list.",
+	} },
 	{ version = "v0.1.1", date = "2026-12-03", items = {
 		"New default settings, and a Restore defaults button in the settings.",
 		"Report a problem and What's new now lead to FinalMap's own GitHub page.",

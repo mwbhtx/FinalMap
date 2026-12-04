@@ -20,7 +20,7 @@ d.zoneLevels = true
 d.moveFade = 0                  -- how much the map fades while you move (0 to 0.9)
 d.mapFpsCap = 0                 -- the frame rate at most while the map shows (the game's maxFPS, held then; 0: off, the game's own limit).
                                 --  60 from v0.8.9: a still map drawn uncapped heated GPUs (#233)
-d.zoomHidePins = true           -- other addons' icons (Questie's ...) hidden while the map zooms
+d.zoomHidePins = false          -- other addons' icons (Questie's ...) hidden while the map zooms
 d.zoomHidePinsOff = true        -- (WorldMap.lua's one-time changes for old saves, done already on a new
 d.softenOff = true              --  install: without these, its second login would run them)
 
@@ -752,6 +752,52 @@ end)
 local function SetUpAllPinsAndWait()
 	SetUpAllPins(true)
 	if next(pending) then PinRetry.at = GetTime() PinRetry:Show() end
+end
+
+-- Quest turn-in icons with the full Questie addon too (db.questTurnIns): its "?" and FinalMap's for one quest
+-- lay one over the other. "finalmap": Questie's made see-through on this map for the quests FinalMap shows
+-- (`ours`: quest id -> true); "questie": FinalMap's stand down instead (Quests.lua, from the ids returned);
+-- "both": both left. Only the icons on the map's pins are touched, never Questie's settings or minimap
+local unseen = {}               -- Questie icon -> { its alpha, whether it took the mouse }
+
+local function Unsee(icon)
+	local was = unseen[icon]
+	if not was then return end
+	unseen[icon] = nil
+	icon:SetAlpha(was[1])
+	if icon.EnableMouse then icon:EnableMouse(was[2]) end
+end
+
+function mod.RestoreQuestieTurnIns()
+	for icon in pairs(unseen) do Unsee(icon) end
+end
+
+-- returns the quests whose turn-in icon Questie is showing on the map now (quest id -> true)
+function mod.SortQuestieTurnIns(ours)
+	local theirs, keep = {}, {}
+	if questie.pins and map and map:IsShown() and mod.IsStitched() then
+		local mode = mod.db.questTurnIns
+		for pin in map:EnumeratePinsByTemplate(questie.template or "HereBeDragonsPinsTemplateQuestie") do
+			local icon = pin.icon
+			local data = icon and icon.data
+			if type(data) == "table" and data.Type == "complete" and data.Id and icon:GetParent() == pin then
+				if pin:IsVisible() and icon:IsShown() and not icon.hidden then theirs[data.Id] = true end
+				if mode == "finalmap" and ours[data.Id] then
+					keep[icon] = true
+					if not unseen[icon] then
+						unseen[icon] = { icon:GetAlpha(), not icon.IsMouseEnabled or icon:IsMouseEnabled() }
+					end
+					icon:SetAlpha(0)
+					if icon.EnableMouse then icon:EnableMouse(false) end
+				end
+			end
+		end
+	end
+	-- (one let go since: Questie's pool may hand it to another quest, or the minimap)
+	for icon in pairs(unseen) do
+		if not keep[icon] then Unsee(icon) end
+	end
+	return theirs
 end
 
 -- for /finalmap status: Questie's pins, and how many are on the map now

@@ -30,6 +30,7 @@ local IN_PROGRESS = { atlas = "Quest-In-Progress-Icon-yellow", texture = "Interf
 local TURN_IN = { atlas = "UI-QuestPoi-QuestBangTurnIn", texture = "Interface\\GossipFrame\\ActiveQuestIcon" }
 local FOCUSED = { atlas = "UI-QuestPoi-QuestNumber-SuperTracked", texture = "Interface\\GossipFrame\\ActiveQuestIcon", size = 22 }
 local OFFER = { atlas = "QuestNormal", texture = "Interface\\GossipFrame\\AvailableQuestIcon", size = 22 }
+mod.defaults.questTurnIns = "finalmap"   -- with the Questie addon too, whose "?" show: "finalmap", "questie" or "both"
 mod.defaults.questScale = 1         -- quest markers at this times their own size, on top of Icon size
 mod.defaults.questMarkScale = 2     -- the "?" or state mark inside a quest marker, at this times its own size
 local SAME = 0.002              -- world (normalized): one quest's icons this close are one
@@ -486,7 +487,7 @@ end
 --------------------------------------------------------------------------------
 local function Unmerge()
 	for _, pin in ipairs(drawn) do
-		if pin.fmMerged then pin:SetAlpha(1) pin:EnableMouse(true) pin.fmMerged = nil end
+		if pin.fmMerged or pin.fmYield then pin:SetAlpha(1) pin:EnableMouse(true) pin.fmMerged, pin.fmYield = nil, nil end
 		pin.fmOthers, pin.fmLead = nil, nil
 		if pin.fmCount then pin.fmCount:Hide() end
 	end
@@ -498,11 +499,32 @@ local function Rank(pin)
 	return pin.data and pin.data.complete and 1 or 0
 end
 
+-- a turn-in icon of ours standing down for Questie's (db.questTurnIns "questie"), or back
+local function Yield(pin, on)
+	if on == (pin.fmYield == true) then return end
+	pin.fmYield, pin.fmMerged = on or nil, nil
+	pin:SetAlpha(on and 0 or 1)
+	pin:EnableMouse(not on)
+	if on then
+		pin.fmOthers, pin.fmLead = nil, nil
+		if pin.fmCount then pin.fmCount:Hide() end
+	end
+end
+
 local function Merge()
+	local theirs = NONE
+	if mod.SortQuestieTurnIns then
+		local ours = {}
+		for _, pin in ipairs(drawn) do
+			if pin.data and pin.data.complete and pin:IsVisible() then ours[pin.data.id] = true end
+		end
+		theirs = mod.SortQuestieTurnIns(ours)
+	end
 	local order = {}
 	for _, pin in ipairs(drawn) do
 		local x, y = pin:GetCenter()
-		if x and pin.data then
+		Yield(pin, mod.db.questTurnIns == "questie" and pin.data ~= nil and pin.data.complete and theirs[pin.data.id] == true)
+		if x and pin.data and not pin.fmYield then
 			local scale = pin:GetEffectiveScale()
 			order[#order + 1] = { pin = pin, x = x * scale, y = y * scale, size = pin:GetWidth() * scale, rank = Rank(pin) }
 		end
@@ -869,6 +891,7 @@ function mod:SetupQuests(worldMap)
 	end)
 	-- (closed: read once more for its next opening, in case something was still being read or waited for)
 	map:HookScript("OnHide", ClosedSoon)
+	map:HookScript("OnHide", function() if mod.RestoreQuestieTurnIns then mod.RestoreQuestieTurnIns() end end)
 end
 
 -- (FinalMap) where a quest of your log is on the stitched world now: u, v of its icon on the map, nil when it has

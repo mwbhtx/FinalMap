@@ -60,8 +60,9 @@ local CUSTOM = {
 }
 local QUEST_ICON = "Interface\\GossipFrame\\ActiveQuestIcon"
 -- the game's quest icons in the quest list (its atlas where the client has it, else the older picture)
-local QUEST_TURNIN = { atlas = "UI-QuestPoi-QuestBangTurnIn", texture = "Interface\\GossipFrame\\ActiveQuestIcon" }
-local QUEST_PROGRESS = { atlas = "Quest-In-Progress-Icon-yellow", texture = "Interface\\GossipFrame\\IncompleteQuestIcon" }
+-- (size: how big the atlas is drawn in the 24 px badge; its glyph is small in it, with clear room round it)
+local QUEST_TURNIN = { atlas = "UI-QuestPoi-QuestBangTurnIn", size = 36, texture = "Interface\\GossipFrame\\ActiveQuestIcon" }
+local QUEST_PROGRESS = { atlas = "Quest-In-Progress-Icon-yellow", size = 36, texture = "Interface\\GossipFrame\\IncompleteQuestIcon" }
 
 --------------------------------------------------------------------------------
 -- Small helpers
@@ -969,7 +970,7 @@ local function QuestList(text)
 						for _, o in ipairs(QL.Objectives(q)) do
 							-- (a long one wraps onto more rows, never cut off)
 							for _, line in ipairs(WrapText(o.text, room)) do
-								local row = o.finished and { text = "|cff66cc66" .. line .. "|r", indent = 46 } or { text = line, dim = true, indent = 46 }
+								local row = o.finished and { text = "|cff66cc66" .. line .. "|r", indent = 46 } or { text = line, color = Theme.questObjective, indent = 46 }
 								-- (one row with its quest's title: lit together, the same area and icon on the map, the same click)
 								row.group = q.id
 								row.onEnter = function() ObjectiveHover(q) end
@@ -1418,8 +1419,10 @@ function Refresh()
 					row.rb.lookKey = look
 					if look.atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(look.atlas) then
 						row.rb.icon:SetAtlas(look.atlas, false)
+						row.rb.icon:SetSize(look.size, look.size)
 					else
 						row.rb.icon:SetTexture(look.texture)
+						row.rb.icon:SetSize(20, 20)
 					end
 				end
 				row.rb.icon:SetAlpha(1)
@@ -1818,11 +1821,11 @@ end
 		Disc("BACKGROUND", -3, 27, 0, 0, 0, 0, 0, 0.35)                              -- (a soft dark halo, centred: it was offset downward, which made the badge look low)
 		row.rb.fill = Disc("BACKGROUND", 0, 24, 0, 0, 0.13, 0.13, 0.15, 1)           -- (the badge itself)
 		row.rb.icon = row.rb:CreateTexture(nil, "ARTWORK")
-		row.rb.icon:SetPoint("TOPLEFT", 3, -3)
-		row.rb.icon:SetPoint("BOTTOMRIGHT", -3, 3)
+		row.rb.icon:SetPoint("CENTER")
+		row.rb.icon:SetSize(20, 20)
 		-- the badge's look: dark; a little lighter when pointed at; gold, with a dark icon, for the focused quest
 		row.rb.qmark = row.rb:CreateFontString(nil, "OVERLAY")                -- (the focused badge's ?: dark on the gold)
-		row.rb.qmark:SetFont("Fonts\\FRIZQT__.TTF", 17, "")
+		row.rb.qmark:SetFont("Fonts\\FRIZQT__.TTF", 20, "")
 		row.rb.qmark:SetPoint("CENTER", 0, -1)
 		row.rb.qmark:SetTextColor(0.12, 0.09, 0.03)
 		row.rb.qmark:SetText("?")

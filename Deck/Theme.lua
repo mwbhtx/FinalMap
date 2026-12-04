@@ -88,6 +88,11 @@ Theme.defs = {
 }
 Theme.order = { "blizzard", "modern", "dark" }
 
+-- the quest log's greys, in every theme (all their panels are dark): a quest's own text, and its objectives
+-- a step darker
+Theme.questText = { 0.82, 0.82, 0.82 }
+Theme.questObjective = { 0.62, 0.62, 0.62 }
+
 -- the font objects every text of ours uses
 local FONTS = {
 	row   = CreateFont("FinalMapDeckRow"),

@@ -276,6 +276,16 @@ local function Rows()
 	-- (it was only in Options, which the menu stands in for: players couldn't find it)
 	rows[#rows + 1] = optRow(L["Fade icons while zooming"], "zoomHidePins", Icon("Ability_Stealth"))
 	rows[#rows].note = L["Improves performance"]      -- (a second line, so nobody turns it off unaware)
+	-- with Questie, whose "?" and FinalMap's would lie one over the other (Quests.lua)
+	if questie and mod.defaults.questTurnIns then
+		rows[#rows + 1] = { L["Quest turn-in icons (choose one)"] }
+		for _, choice in ipairs({ { "finalmap", "FinalMap" }, { "questie", "Questie" }, { "both", L["Both"] } }) do
+			local mode = choice[1]
+			rows[#rows + 1] = row(choice[2], "questTurnIns." .. mode, { texture = "Interface\\GossipFrame\\ActiveQuestIcon" },
+				function() return db.questTurnIns == mode end,
+				function() db.questTurnIns = mode end)
+		end
+	end
 	rows[#rows + 1] = { L["Dungeons"] }
 	rows[#rows + 1] = row(L["Dungeon maps"], "dungeonMaps", Icon("INV_Misc_Map_01"), mod.DungeonMapsOn, mod.SetDungeonMaps)
 	rows[#rows + 1] = optRow(L["Dungeon maps inside dungeons"], "dungeonInside", Icon("INV_Misc_Key_13"))

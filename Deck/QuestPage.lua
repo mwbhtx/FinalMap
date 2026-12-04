@@ -222,26 +222,33 @@ function QuestPage.Create(parent, headH, hooks)
 		-- the title, and the level under it
 		Put("FinalMapDeckTitle", q.title or "?", th.text, 2)
 		local meta = q.level and ("Level " .. q.level) or ""
-		if q.complete then meta = meta .. ((meta ~= "" and "  -  " or "") .. "Ready to turn in") end
+		if q.complete then meta = meta .. ((meta ~= "" and "  -  " or "") .. "|cff80dd80Ready to turn in|r") end
 		if meta ~= "" then Put("FinalMapDeckSmall", meta, th.dim, 10) end
 
-		-- the quest's own text in gold; the objectives and the rewards' lines stay white / light grey
+		-- the quest's own text in light grey, its objectives a step darker (Theme.lua)
 		local body_c = { th.text[1] * 0.85, th.text[2] * 0.85, th.text[3] * 0.85 }
-		local gold = { 1, 0.82, 0.25 }
-		if d.desc ~= "" then Put("FinalMapDeckRow", d.desc, gold, 12)
+		if d.desc ~= "" then Put("FinalMapDeckRow", d.desc, Theme.questText, 12)
 		elseif d.summary == "" then Put("FinalMapDeckRow", "The game didn't give this quest's text.", th.dim, 12) end
 
 		-- what's left to do
 		Section("Objectives")
-		if d.summary ~= "" then Put("FinalMapDeckRow", d.summary, gold, 8) end   -- (the objective text in gold; the progress lines under it stay white)
+		if d.summary ~= "" then Put("FinalMapDeckRow", d.summary, Theme.questObjective, 8) end
 		local objectives = QL.Objectives(q)
 		if #objectives == 0 then
 			Put("FinalMapDeckRow", q.complete and "Return to whoever gave you the quest." or "No objectives.", th.dim, 8)
 		end
+		-- (some quests' one objective is the summary over again: shown once)
+		local function Plain(s) return (tostring(s or ""):lower():gsub("[%s%p]", "")) end
+		local said = Plain(d.summary)
 		for _, o in ipairs(objectives) do
-			-- (indented, no bullet)
-			if o.finished then Put("FinalMapDeckRow", "|cff80dd80" .. o.text .. "|r", { 0.5, 0.87, 0.5 }, 5, 20)
-			else Put("FinalMapDeckRow", o.text, th.text, 5, 20) end
+			-- (indented, no bullet; progress lighter than the summary, so where you're up to stands out)
+			if said == "" or Plain(o.text) ~= said then
+				if o.finished then Put("FinalMapDeckRow", "|cff80dd80" .. o.text .. "|r", { 0.5, 0.87, 0.5 }, 5, 20)
+				else Put("FinalMapDeckRow", o.text, Theme.questText, 5, 20) end
+			end
+		end
+		if q.complete then
+			Put("FinalMapDeckRow", "|TInterface\\RaidFrame\\ReadyCheck-Ready:14:14|t |cff80dd80Complete|r", { 0.5, 0.87, 0.5 }, 5)
 		end
 		y = y + 8
 
