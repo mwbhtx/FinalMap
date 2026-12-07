@@ -1,5 +1,8 @@
 # FinalMap changelog
 
+## 0.1.3 - 2026-12-06
+- The map's sidebar now shows Blizzard's quest log. For FinalMap's quest list instead, turn off "Use Blizzard's quest log" in the settings.
+
 ## 0.1.2 - 2026-12-03
 - Fade icons while zooming is off by default again.
 - With the Questie addon too, a quest ready to turn in shows one "?" on the map, not two; choose whose in the settings.

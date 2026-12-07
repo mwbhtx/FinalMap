@@ -231,10 +231,10 @@ local function Mirror(from, to)
 end
 
 -- the quest panel beside the map (Blizzard's), by whichever name this client's map gives it
--- the quest view is FinalMap's own list in every theme; Blizzard's log is there when asked for (a row at the end of
--- the list shows it; the Quest Log button brings ours back)
+-- the quest view is Blizzard's log while "Use Blizzard's quest log" is on (as it comes); off, it's FinalMap's own
+-- list in every theme, and Blizzard's log is there when asked for (a row at the end of the list shows it; the Quest Log button brings ours back)
 local function OwnQuests()
-	return not (Deck.db and Deck.db.blizzardLog)
+	return not (mod.db.blizzardQuestLog or (Deck.db and Deck.db.blizzardLog))
 end
 
 local function FindLog()
@@ -894,6 +894,15 @@ local function EnsurePage()
 end
 
 function OpenQuestPage(q)
+	-- (with "Use Blizzard's quest log", a quest picked in the search opens in the game's log, not on our page)
+	if mod.db.blizzardQuestLog then
+		committed = true
+		menu:Hide()
+		OpenSide()
+		local open = _G.QuestMapFrame_OpenToQuestDetails
+		if not (q.id and type(open) == "function" and pcall(open, q.id)) then GoToQuest(q, true) end
+		return
+	end
 	-- (as the game's quest log does: the map goes to the quest, and the Back button takes it back to where it was)
 	if state.kind ~= "quest" and Ready() then
 		local cu, cv, zoom = FinalMapAPI.GetView()
@@ -2378,8 +2387,10 @@ local function StyleMenuChrome()
 			log.fmBlack:SetAllPoints()
 			log.fmBlack:SetColorTexture(0, 0, 0, 1)
 		end
-		log.fmBlack:SetShown(blizzard)
-		if log.Background and log.Background.SetAlpha then log.Background:SetAlpha(blizzard and 0 or 1) end
+		-- (not with "Use Blizzard's quest log": then it's left as the game draws it)
+		local black = blizzard and not mod.db.blizzardQuestLog
+		log.fmBlack:SetShown(black)
+		if log.Background and log.Background.SetAlpha then log.Background:SetAlpha(black and 0 or 1) end
 	end
 	if menu.art then menu.art:SetShown(blizzard) end
 	-- (docked in the quest panel: no light recessed-panel border; a thin dark edge only, so it sits in the window's frame)
@@ -2561,6 +2572,20 @@ function UI.ShowQuests()
 	OpenSide()
 	if Deck.db then Deck.db.blizzardLog = nil end     -- (ours again, if Blizzard's was showing)
 	UI.QuestViewOnly()
+	UpdateTabs()
+end
+
+-- "Use Blizzard's quest log" switched in the settings: the sidebar changes over at once
+function UI.ApplyQuestLogSetting()
+	if not menu then return end
+	if Deck.db then Deck.db.blizzardLog = nil end
+	StyleMenuChrome()
+	if OwnQuests() then
+		local l = FindLog()
+		if not menu:IsShown() and l and l:IsVisible() then UI.QuestViewOnly() end
+	elseif menu:IsShown() and (state.kind == "quests" or state.kind == "quest") then
+		menu:Hide()
+	end
 	UpdateTabs()
 end
 

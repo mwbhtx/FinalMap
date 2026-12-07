@@ -18,6 +18,7 @@ local d = mod.defaults
 d.menuPos = false               -- { left, top, screen = true } on the screen once dragged (one on the map, from before: dropped)
 d.menuOpen = false
 d.openSearch = false            -- the map opens with the sidebar on its search (Deck/UI.lua)
+d.blizzardQuestLog = true       -- the sidebar's quests are Blizzard's log, not FinalMap's list (Deck/UI.lua)
 d.menuDock = false             -- (FinalMap) not used: the settings window opens centred on the screen
 d.menuWidth = 700             -- floating settings panel width
 d.menuHeight = false         -- optional manually chosen height (false: fit contents)
@@ -345,6 +346,11 @@ local function Rows()
 	rows[#rows + 1] = optRow(L["Coordinates"], "coords", Icon("INV_Misc_Spyglass_03"))
 	rows[#rows + 1] = row(L["Always open with search"], "openSearch", Icon("INV_Misc_Spyglass_02"), function() return db.openSearch end,
 		function(v) db.openSearch = v and true or false end)
+	rows[#rows + 1] = row(L["Use Blizzard's quest log"], "blizzardQuestLog", Icon("INV_Misc_Book_08"), function() return db.blizzardQuestLog end,
+		function(v)
+			db.blizzardQuestLog = v and true or false
+			if ns.Deck and ns.Deck.UI then ns.Deck.UI.ApplyQuestLogSetting() end
+		end)
 	rows[#rows + 1] = row(L["Minimap button"], "minimapButton", FINALMAP_ICON, function() return db.minimapButton end,
 		function(v)
 			db.minimapButton = v
